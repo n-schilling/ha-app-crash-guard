@@ -45,7 +45,7 @@ A time is due once its minute has come, even if the app is busy at that moment; 
 
 ## Requirements
 
-- Home Assistant 2026.11 or later on Home Assistant OS, aarch64 or amd64. The RAM lock needs a Raspberry Pi (it uses `config.txt` overlays; tested on a Raspberry Pi 5); everything else works on any Home Assistant OS host.
+- Home Assistant 2026.12 or later on Home Assistant OS, aarch64 or amd64. The RAM lock needs a Raspberry Pi (it uses `config.txt` overlays; tested on a Raspberry Pi 5); everything else works on any Home Assistant OS host.
 - An MQTT broker known to the Supervisor, e.g. the Mosquitto broker app, for full entities; without one the app sets plain states (see [Sensors](#sensors)).
 - Protection mode turned off (see below).
 - A RAM lock is a workaround. The fix for defective RAM is replacing the board.

@@ -5,7 +5,7 @@
 ![Supports aarch64](https://img.shields.io/badge/aarch64-yes-green.svg)
 ![Supports amd64](https://img.shields.io/badge/amd64-yes-green.svg)
 
-A Home Assistant app for everything about crashes on a Home Assistant OS host: it counts crashes of every host program, catches crashes of Home Assistant itself, saves evidence and brings it back up, checks the page cache for corrupted files (the typical trace of defective RAM) and, on a Raspberry Pi, locks defective RAM pages away from Linux through the device tree, so the host keeps running until the board is replaced. Everything it finds is on its own page in Home Assistant; three problem sensors tell automations when something is wrong. Requires Home Assistant 2026.11 or later.
+A Home Assistant app for everything about crashes on a Home Assistant OS host: it counts crashes of every host program, catches crashes of Home Assistant itself, saves evidence and brings it back up, checks the page cache for corrupted files (the typical trace of defective RAM) and, on a Raspberry Pi, locks defective RAM pages away from Linux through the device tree, so the host keeps running until the board is replaced. Everything it finds is on its own page in Home Assistant; three problem sensors tell automations when something is wrong. Requires Home Assistant 2026.12 or later.
 
 > [!WARNING]
 > Crash Guard needs the Docker API, privileged helper containers, the Supervisor API (to start Home Assistant), the host journal and, for the RAM lock, write access to the boot configuration. Together that is full control over the host. Read [what the app may do](crash_guard/DOCS.md#what-the-app-may-do) before installing it.

@@ -13,7 +13,8 @@ network 172.30.32.0/23 and the only client the page answers:
                                         safe-area insets top and bottom in px
                                         that Home Assistant passes on
     /api/hassio_ingress/<TOKEN>/...     passed on to http://app:8099/...
-                                        without the prefix, like the Supervisor
+                                        without the prefix and with X-Forwarded-Prefix,
+                                        like Home Assistant's ingress proxy
 
 The outer page plays Home Assistant's part (its app panel, ha-panel-app) for
 the page's ha-frame.js: it answers subscribe-properties with properties
@@ -125,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
-        headers["X-Ingress-Path"] = PREFIX
+        headers["X-Forwarded-Prefix"] = PREFIX
         headers["X-Forwarded-For"] = self.client_address[0]
         conn = http.client.HTTPConnection(*APP, timeout=30)
         try:
