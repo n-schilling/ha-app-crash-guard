@@ -29,6 +29,8 @@ jobs:
           path: ./crash_guard
       - name: Changelog has the version
         run: .github/scripts/changelog-section.sh crash_guard/CHANGELOG.md "$(yq -r '.version' crash_guard/config.yaml)" > /dev/null
+      - name: Links of the README and the documents
+        run: python3 .github/scripts/check-links.py
       - name: Shell scripts
         run: >-
           shellcheck --shell=bash --severity=warning --external-sources
@@ -48,7 +50,7 @@ jobs:
           python-version: "3.14"
       - name: Python
         run: |
-          pip install ruff==0.17.8
+          pip install -r requirements_test.txt
           ruff check crash_guard/rootfs/usr/local tests scripts
       - name: Coverage
         # The Python tests outside the image (Linux: the tools need O_DIRECT
@@ -56,7 +58,6 @@ jobs:
         # threshold is the coverage reached, rounded down; raised with it,
         # never lowered. Keep in step with scripts/check.sh
         run: |
-          pip install -r requirements_test.txt
           coverage run -m unittest discover -s tests -p 'test_*.py'
           coverage report -m --fail-under=98
 

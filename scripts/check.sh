@@ -16,7 +16,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-readonly RUFF_VERSION=0.17.8
+# ruff in the version of requirements_test.txt, which Dependabot keeps current
+RUFF_VERSION=$(sed -n 's/^ruff==//p' requirements_test.txt)
+readonly RUFF_VERSION
 readonly PLAYWRIGHT_VERSION=1.66.1
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
 # Coverage of the Python tests outside the image; keep in step with the CI workflow
@@ -72,6 +74,7 @@ version=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' crash_guard/conf
 
 run "Changelog has the version $version" bash -c \
     '.github/scripts/changelog-section.sh crash_guard/CHANGELOG.md "$1" > /dev/null' _ "$version"
+run "Links of the README and the documents" python3 .github/scripts/check-links.py
 
 if command -v shellcheck > /dev/null; then
     run "Shell scripts" shellcheck --shell=bash --severity=warning --external-sources "${SHELL_SCRIPTS[@]}"
