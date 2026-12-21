@@ -82,7 +82,12 @@ class Overview(Fixture):
         self.assertIn("Wieder möglich um ", page)
         self.assertRegex(page, r'id="check-now"[^>]* disabled>Jetzt prüfen')
         (self.data / w.REQUESTS / w.REQUEST).touch()
-        self.assertIn("Check requested, starts within a few seconds", self.page())
+        # The guard takes the request in its next round, within the crash
+        # check interval (up to 300 s), not within seconds
+        self.assertIn("Check requested, starts in the next round of the app (crash check interval)", self.page())
+        self.assertIn("Prüfung angefordert, startet in der nächsten Runde der App (Absturz-Prüfintervall)",
+                      self.page(lang="de"))
+        self.assertNotIn("Sekunden", self.page(lang="de"))
         (self.data / w.RUNNING).touch()
         self.assertIn("Check running", self.page())
 
