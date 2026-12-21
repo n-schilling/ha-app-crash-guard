@@ -48,7 +48,7 @@ jobs:
           python-version: "3.14"
       - name: Python
         run: |
-          pip install ruff==0.17.3
+          pip install ruff==0.17.8
           ruff check crash_guard/rootfs/usr/local tests scripts
 
   test:
@@ -116,7 +116,7 @@ jobs:
           docker run -d --name broker --network ci \
             -v "${PWD}/tests/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
             -v "${PWD}/tests/mosquitto.passwords:/mosquitto/config/passwords:ro" \
-            eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
+            eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
       - name: Test
         run: >-
           docker run --rm --network ci -v "${PWD}/tests:/tests:ro" --entrypoint bash

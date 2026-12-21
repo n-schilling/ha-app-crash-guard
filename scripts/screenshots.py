@@ -3,7 +3,7 @@
 The CI job Page and scripts/check.sh run it with --check; without it, it also
 writes the pictures under docs/screenshots/.
 
-    uv run --no-project --with playwright==1.65.0 python scripts/screenshots.py [--check] [--image NAME]
+    uv run --no-project --with playwright==1.66.1 python scripts/screenshots.py [--check] [--image NAME]
 
 Without --image it builds the image for this machine first. Everything runs in
 throwaway containers on a network of their own, laid out like the

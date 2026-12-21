@@ -14,10 +14,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-readonly RUFF_VERSION=0.17.3
-readonly PLAYWRIGHT_VERSION=1.65.0
-readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.11.0
-readonly BROKER_IMAGE=eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
+readonly RUFF_VERSION=0.17.8
+readonly PLAYWRIGHT_VERSION=1.66.1
+readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
+readonly BROKER_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 readonly SHELL_SCRIPTS=(
     crash_guard/rootfs/etc/s6-overlay/s6-rc.d/guard/run
     crash_guard/rootfs/etc/s6-overlay/s6-rc.d/web/run
