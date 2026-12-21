@@ -1,0 +1,10 @@
+# Coverage of the app's Python code (the page and the helper tools), measured
+# outside the image by the Coverage step in CI and scripts/check.sh
+[run]
+source =
+    crash_guard/rootfs/usr/local/lib
+    crash_guard/rootfs/usr/local/bin
+branch = false
+
+[report]
+show_missing = true

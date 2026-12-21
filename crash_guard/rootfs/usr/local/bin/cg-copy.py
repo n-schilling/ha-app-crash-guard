@@ -56,10 +56,12 @@ def main() -> int:
         fd = open_nofollow(args.source)
     except OSError:
         return 1
+    info = os.fstat(fd)
+    # Checked before the file object: a folder in its place cannot be one
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        return 1
     with os.fdopen(fd, "rb") as src:
-        info = os.fstat(src.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            return 1
         if args.single_link and info.st_nlink != 1:
             return 1
         if args.max is not None and info.st_size > args.max:
@@ -68,7 +70,11 @@ def main() -> int:
         if args.tail is not None and info.st_size > args.tail:
             src.seek(info.st_size - args.tail)
             left = args.tail
-        out = os.open(args.target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        try:
+            # Never over an existing file or through a symlink in its place
+            out = os.open(args.target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        except OSError:
+            return 1
         with os.fdopen(out, "wb") as dst:
             # Never more than the size seen at the start, even if the file grows
             while left > 0 and (chunk := src.read(min(left, 1 << 20))):

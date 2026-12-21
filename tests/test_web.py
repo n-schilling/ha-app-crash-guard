@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -162,6 +163,32 @@ class Overview(Fixture):
         self.assertIn("Speichersperre", page)
         self.assertIn("Greift:", page)
 
+    def test_corrupted_files(self) -> None:
+        (self.data / "status.json").write_text(json.dumps({**STATUS, "check": {"corrupted": 3, "when": None}}))
+        self.assertIn("3 corrupted file(s) at the last check", self.page())
+
+    def test_unreadable_status(self) -> None:
+        # Half written or not an object: as if the guard service had not reported yet
+        for text in ("{\"lock\": ", "[1, 2]"):
+            (self.data / "status.json").write_text(text)
+            self.assertIn("has not reported yet", self.page())
+
+    def test_garbled_request_time(self) -> None:
+        # The time of the last request cannot be read: a check may be requested
+        (self.data / w.REQUESTS / w.REQUESTED).write_text("yesterday\n")
+        self.assertNotRegex(self.page(), r'id="check-now"[^>]* disabled')
+
+    def test_malformed_log_lines_are_left_out(self) -> None:
+        (self.data / "badpages.log").write_text(
+            "garbage\n" + (self.data / "badpages.log").read_text())
+        (self.data / "drops.log").write_text("\n")
+        lock, log = self.page("tab=lock"), self.page("tab=log")
+        self.assertIn("0x1cc447", lock)
+        self.assertNotIn("garbage", lock)
+        # Without a check the log view shows the events only
+        self.assertIn("Event log", log)
+        self.assertNotIn("Cache checks", log)
+
     def test_no_case_symlinks(self) -> None:
         outside = self.root / "elsewhere"
         outside.mkdir()
@@ -244,6 +271,36 @@ class Case(Fixture):
         self.assertIn("usr_src_a.py", page)
         self.assertIn(">139<", page)
         self.assertIn('data-src="?case=' + CRASH + '&amp;file=container.log"', page)
+
+    def test_long_and_inconsistent_lists(self) -> None:
+        folder = self.data / "cases" / CHECK
+        (folder / "cache.mismatch").write_text(
+            "".join(f"{LAYER}/usr/f{i}.py {'1' * 64} {'2' * 64}\n" for i in range(w.LIST_MAX + 2)))
+        (folder / "ref-inconsistent.txt").write_text(f"{LAYER}/usr/flaky.py\n")
+        page = self.page(f"case={CHECK}")
+        self.assertIn(f"/usr/f{w.LIST_MAX - 1}.py", page)
+        self.assertNotIn(f"/usr/f{w.LIST_MAX}.py", page)
+        self.assertIn("2 more lines not shown", page)
+        self.assertRegex(page, r'title="[^"]*/usr/flaky.py">/usr/flaky.py</td><td colspan="2">read inconsistently')
+
+    def test_container_state(self) -> None:
+        state = self.data / "cases" / CRASH / "state.json"
+        state.write_text(json.dumps({"ExitCode": 139, "Error": "The crashed container was already replaced"}))
+        page = self.page(f"case={CRASH}")
+        self.assertIn("<th>Error</th><td>The crashed container was already replaced</td>", page)
+        state.write_text("{not json")
+        page = self.page(f"case={CRASH}")
+        self.assertNotIn("Exit code", page)
+        self.assertIn("/usr/src/a.py", page)
+
+    def test_case_with_an_impossible_time(self) -> None:
+        # The name fits the pattern, the date does not exist
+        (self.data / "cases" / "20261340-000000-crash").mkdir()
+        self.assertIn("<th>Time</th><td>–</td>", self.page("case=20261340-000000-crash"))
+
+    def test_evidence_that_is_no_file(self) -> None:
+        (self.data / "cases" / CRASH / "coredumps.txt").mkdir()
+        self.assertIsNone(w.evidence_text(self.data, CRASH, "coredumps.txt", "en"))
 
     def test_logs_not_in_the_page(self) -> None:
         page = self.page(f"case={CRASH}")
@@ -374,6 +431,14 @@ class Server(Fixture):
         (self.data / w.REQUESTS / w.REQUESTED).write_text(f"{w.time.time() - w.MANUAL_GAP - 1:.0f}\n")
         self.assertEqual(self.get("/", "POST", check)[0], 202)
 
+    def test_check_request_without_its_time(self) -> None:
+        # The time cannot be kept: the request still goes to the guard service
+        (self.data / w.REQUESTS / f"{w.REQUESTED}.new").mkdir()
+        with self.assertLogs(w.LOGGER, "WARNING") as logs:
+            self.assertEqual(self.get("/", "POST", {"X-Crash-Guard": "check"})[0], 202)
+        self.assertTrue((self.data / w.REQUESTS / w.REQUEST).is_file())
+        self.assertIn("Time of the request could not be kept", logs.output[0])
+
     def test_check_request_never_follows_a_symlink(self) -> None:
         target = self.root / "elsewhere"
         (self.data / w.REQUESTS / w.REQUEST).symlink_to(target)
@@ -410,6 +475,42 @@ class Server(Fixture):
         self.server.RequestHandlerClass = w.handler(self.data, "slug", {"172.30.32.2"})
         self.assertEqual(self.get("/")[0], 403)
         self.assertEqual(self.get("/", "POST")[0], 403)
+
+
+class Startup(unittest.TestCase):
+    def test_without_the_shared_files(self) -> None:
+        # The page still works, unstyled, and the log says what is missing
+        missing = Path("/nonexistent/ha.css")
+        with unittest.mock.patch.multiple(w, SHARED_STYLE_FILE=missing, SHARED_SCRIPT_FILE=missing.with_name("ha-lang.js"),
+                                          FRAME_SCRIPT_FILE=missing.with_name("ha-frame.js")), \
+                self.assertLogs(w.LOGGER, "WARNING") as logs:
+            self.assertEqual((w.shared_style(), w.shared_script()), ("", ""))
+        self.assertEqual([line.split(" ")[1] for line in logs.output],
+                         [str(missing), str(missing.with_name("ha-lang.js")), str(missing.with_name("ha-frame.js"))])
+
+    def test_main(self) -> None:
+        # On the ingress port of every address, with the slug of the container's host name and the version
+        started = {}
+
+        class FakeServer:
+            def __init__(self, address, handler_class) -> None:
+                started.update(address=address, handler=handler_class)
+
+            def serve_forever(self) -> None:
+                started["serving"] = True
+
+        env = {"HOSTNAME": "4a183770-crash-guard", "APP_VERSION": "2.6.1"}
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(w, "Server", FakeServer), \
+                unittest.mock.patch.object(w, "handler", side_effect=lambda *a: a) as handler, \
+                unittest.mock.patch.object(w.signal, "signal") as on_signal, \
+                unittest.mock.patch.object(w.logging, "basicConfig"):
+            w.main()
+        self.assertEqual(started, {"address": ("0.0.0.0", 8099), "serving": True,
+                                   "handler": (w.DATA, "4a183770_crash_guard", {"172.30.32.2"}, "2.6.1")})
+        handler.assert_called_once()
+        self.assertEqual(on_signal.call_args[0][0], w.signal.SIGTERM)
+        with self.assertRaises(SystemExit):
+            on_signal.call_args[0][1](w.signal.SIGTERM, None)
 
 
 if __name__ == "__main__":

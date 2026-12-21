@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs locally what the CI workflow runs, so a push only confirms what already
-# passed here: the changelog check, shellcheck, ruff, the image build with the
-# tests inside it (app, guard service, web page), the page of that image in a
+# passed here: the changelog check, shellcheck, ruff, the coverage of the
+# Python tests (outside the image), the image build with the tests inside it
+# (app, guard service, web page and tools), the page of that image in a
 # browser (Page) and the test against a real Mosquitto broker. Keep the steps in step with .github/workflows/ci.yaml.
 #
 # Usage: scripts/check.sh [--no-docker]
@@ -11,12 +12,18 @@
 # there, else shellcheck runs in its container and ruff through uvx. The app
 # configuration linter (frenck/action-addon-linter) runs in CI only. Page needs
 # uv (Playwright comes through it) and Google Chrome or Playwright's Chromium.
+# Coverage runs with uv on Linux, elsewhere in a Python container.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
 readonly RUFF_VERSION=0.17.8
 readonly PLAYWRIGHT_VERSION=1.66.1
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
+# Coverage of the Python tests outside the image; keep in step with the CI workflow
+readonly COVERAGE_MIN=98
+# Where this machine is no Linux (the tools need O_DIRECT and /proc), the
+# Coverage step runs in this container
+readonly PYTHON_IMAGE=python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 readonly BROKER_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 readonly SHELL_SCRIPTS=(
     crash_guard/rootfs/etc/s6-overlay/s6-rc.d/guard/run
@@ -82,6 +89,17 @@ elif command -v ruff > /dev/null; then
         ruff check crash_guard/rootfs/usr/local tests scripts
 else
     skipped+=("Python (neither uvx nor ruff)")
+fi
+
+readonly COVERAGE_RUN="coverage run -m unittest discover -s tests -p 'test_*.py' && coverage report -m --fail-under=${COVERAGE_MIN}"
+if [[ "$(uname -s)" == Linux ]] && command -v uv > /dev/null; then
+    run "Coverage" uv run -q --no-project -p 3.14 --with-requirements requirements_test.txt bash -c "${COVERAGE_RUN}"
+elif $docker_ok; then
+    # A copy of the checkout, so the container writes nothing here
+    run "Coverage" docker run --rm -v "$PWD:/src:ro" "$PYTHON_IMAGE" bash -c \
+        "cp -r /src /tmp/w && cd /tmp/w && pip install -q --root-user-action=ignore --disable-pip-version-check -r requirements_test.txt && ${COVERAGE_RUN}"
+else
+    skipped+=("Coverage (neither Linux with uv nor Docker)")
 fi
 
 if ! $docker_ok; then

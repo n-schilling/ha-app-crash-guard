@@ -50,6 +50,15 @@ jobs:
         run: |
           pip install ruff==0.17.8
           ruff check crash_guard/rootfs/usr/local tests scripts
+      - name: Coverage
+        # The Python tests outside the image (Linux: the tools need O_DIRECT
+        # and /proc), measured on the app's Python code (.coveragerc). The
+        # threshold is the coverage reached, rounded down; raised with it,
+        # never lowered. Keep in step with scripts/check.sh
+        run: |
+          pip install -r requirements_test.txt
+          coverage run -m unittest discover -s tests -p 'test_*.py'
+          coverage report -m --fail-under=98
 
   test:
     name: Build and test (${{ matrix.arch }})

@@ -1,0 +1,2 @@
+# The test tools of CI and scripts/check.sh; Dependabot keeps them current
+coverage==7.18.0
