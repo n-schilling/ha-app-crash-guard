@@ -16,13 +16,13 @@ configuration:
     description: Crashes handled at most per hour; beyond that the app only logs.
   bad_pages:
     name: Defective RAM pages
-    description: Page frame numbers (e.g. 0x1cc447) of known defective RAM pages, from badpages.log. Each locks the 2 MB block around it.
+    description: Page frame numbers (e.g. 0x1cc447) of known defective RAM pages, from the Memory lock view of the app's page. Each locks the 2 MB block around it.
   ram_lock:
     name: Manage RAM lock
     description: Write the lock for bad_pages into the boot configuration and restore it after OS updates (Raspberry Pi only); with bad_pages empty, take it out again. Off only reports its state.
   entity_prefix:
     name: Entity ID prefix
-    description: Prefix of the entity IDs, e.g. crash_guard gives binary_sensor.crash_guard_memory_lock.
+    description: Prefix of the entity IDs, e.g. crash_guard gives binary_sensor.crash_guard_crashes.
   name_prefix:
     name: Name prefix
     description: Name of the device in Home Assistant; the entity names start with it.
@@ -31,7 +31,7 @@ configuration:
     description: Hours the Crashes sensor and the web page look back for crashes.
   cases_to_keep:
     name: Cases to keep
-    description: How many cases (checks, crashes) the app keeps for its web page; older ones are removed.
+    description: How many cases (checks, drops, crashes, references) the app keeps for its web page; older ones are removed.
   discovery_prefix:
     name: MQTT discovery prefix
     description: Prefix Home Assistant listens on for MQTT discovery.

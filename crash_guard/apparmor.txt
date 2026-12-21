@@ -5,9 +5,9 @@ abi <abi/3.0>,
 # Supervisor; hashing, dropping the cache and the RAM lock run in helper
 # containers that Docker starts with their own profiles. The guard runs as
 # root, the web page as user cgweb. It reads widely (logs, its data, the
-# configuration), but writes only its data and runtime files. Docker's own
-# default profile, under which the app ran before, is kept as the outer
-# bound. Tested on a real installation.
+# configuration), but writes only its data and runtime files. The limits of
+# Docker's own default profile are kept as the outer bound. Tested on a real
+# installation.
 profile crash_guard flags=(attach_disconnected,mediate_deleted) {
   #include <abstractions/base>
 
