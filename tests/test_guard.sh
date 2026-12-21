@@ -195,28 +195,29 @@ wait_for '! kill -0 "${GUARD}" 2>/dev/null' 15
 
 echo '# MQTT broker that starts after the app'
 rm -f "${FAKE}/hash_fails"
-export PUBLISHED="${WORK}/published" BROKER_DOWN="${WORK}/broker_down" CG_HOLD_RETRY=1
+# The broker is not there yet: the first three reads fail, then the first
+# device message (the shared mosquitto stubs)
+export PUBLISHED="${WORK}/published" SUB_FAIL=3 DISC_FAIL=1 CG_HOLD_RETRY=1
 : > "${PUBLISHED}"
-touch "${BROKER_DOWN}"
 readonly DEVICE=homeassistant/device/crash_guard/config
 devices() { grep -c "^${DEVICE}	" "${PUBLISHED}"; }
 GUARD_MQTT=1 start_guard
 wait_for 'grep -c "Crash Guard active" "${WORK}/log" | grep -q 3' 30
 expect 'guards without waiting for the broker' "$(grep -c 'Crash Guard active' "${WORK}/log")" 3
-sleep 3
+# The log line follows the device message, the removals and online
+wait_for '(( $(devices) > 0 )) && grep -q "Entities announced" "${WORK}/log"' 15
+expect 'tried every check interval until the broker took it' \
+    "$(( $(cat "${PUBLISHED}.scalls") > SUB_FAIL ))|$(cat "${PUBLISHED}.dcalls")" '1|2'
 expect 'warns once that the entities could not be announced' \
     "$(grep -c 'Entities could not be announced, MQTT broker not reachable' "${WORK}/log")" 1
-expect 'no device message while the broker is away' "$(devices)" 0
-rm "${BROKER_DOWN}"
-wait_for '(( $(devices) > 0 ))' 15
+expect 'no error of the broker in the log' "$(grep -c 'Error: ' "${WORK}/log")" 0
 expect 'device message once the broker is there' \
     "$(grep "^${DEVICE}	" "${PUBLISHED}" | tail -1 | cut -f2 | jq -c '.components | keys')" \
     '["corrupted_cache","crashes","memory_lock_problem"]'
 expect 'logs that the entities are announced' "$(grep -c 'Entities announced through MQTT discovery' "${WORK}/log")" 1
 wait_for 'grep -q "^crash_guard/availability	online$" "${PUBLISHED}"' 15
 expect 'online after the device message' \
-    "$(grep -n -e "^${DEVICE}	" -e '^crash_guard/availability	online$' "${PUBLISHED}" | head -2 | cut -d: -f2 | cut -f1 | tr '\n' ' ')" \
-    "${DEVICE} crash_guard/availability "
+    "$(awk -F '\t' -v d="${DEVICE}" '$1 == d { seen = 1 } seen && $1 == "crash_guard/availability" && $2 == "online" { print "yes"; exit }' "${PUBLISHED}")" yes
 wait_for 'grep -q "^crash_guard/crashes	" "${PUBLISHED}"' 15
 expect 'states sent to the broker' "$(grep -c '^crash_guard/crashes	on$' "${PUBLISHED}")" 1
 # The availability connection drops (broker restart): announced again

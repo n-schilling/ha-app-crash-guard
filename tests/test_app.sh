@@ -357,7 +357,7 @@ expect 'state only, no attributes' "$(last crash_guard/crashes)|$(last crash_gua
 # Reads of the broker fail (it went away for a moment; the first two reads:
 # the single entity topics, then the device message): nothing is sent, so a
 # later try still removes what is gone instead of skipping it for good
-: > "${PUBLISHED}"; rm -f "${PUBLISHED}.subcalls"
+: > "${PUBLISHED}"; rm -f "${PUBLISHED}.scalls"
 printf '%s\t%s\n' "${DEVICE}" '{"components":{"crashes":{"platform":"binary_sensor"},"memory_lock_problem":{"platform":"binary_sensor"}}}' \
     > "${RETAINED}"
 tries=$(ENTITY_PREFIX=host NAME_PREFIX=Host SLUG=c3edd230_crash_guard DISCOVERY_PREFIX=homeassistant \
