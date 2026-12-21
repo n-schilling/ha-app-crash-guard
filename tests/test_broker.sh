@@ -32,6 +32,17 @@ entities() {
         '"$1" >> "${WORK}/log" 2>&1
 }
 
+# The broker container is started just before this test: wait until it accepts
+# connections (up to 30 s; Mosquitto opens both listeners at its start)
+for _ in {1..60}; do
+    mosquitto_pub -h broker -t crash_guard/ready -n 2> /dev/null && break
+    sleep 0.5
+done
+if ! mosquitto_pub -h broker -t crash_guard/ready -n; then
+    echo 'FAIL  the broker does not accept connections'
+    exit 1
+fi
+
 echo '# Hand-over from the single entity discovery of 1.2.0'
 # As 1.2.0 left them: jq output with its trailing newline
 for e in sensor/crash_guard/crashes_window binary_sensor/crash_guard/memory_lock; do
