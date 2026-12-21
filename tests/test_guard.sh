@@ -3,11 +3,12 @@
 # the start, the protection mode check, the status entities, a crash of Home
 # Assistant with evidence kept as a case, cache drop, restart and
 # notification, the restart limit, an intended stop, a check requested on
-# the page and a check whose helper fails. Run inside the built image, as root:
+# the page, a check whose helper fails and, over MQTT (stubs), a broker that
+# starts after the app. Run inside the built image, as root:
 #   docker run --rm --add-host supervisor:127.0.0.1 -v "$PWD/tests:/tests:ro" \
 #     --entrypoint bash <image> /tests/test_guard.sh
-# journalctl is a stub; there is no MQTT broker, so the entities are states
-# set through the Home Assistant API.
+# journalctl is a stub; up to the last part there is no MQTT broker, so the
+# entities are states set through the Home Assistant API.
 set -u
 
 readonly RUN=/etc/s6-overlay/s6-rc.d/guard/run
@@ -36,7 +37,8 @@ event() {
 }
 events_log() { cat /data/crash_guard/events.log 2>/dev/null; }
 
-# The service with the options the app would get
+# The service with the options the app would get; with GUARD_MQTT=1 it has a
+# broker (the mosquitto stubs)
 start_guard() {
     bash -c '
         source /usr/lib/bashio/bashio.sh
@@ -57,7 +59,8 @@ start_guard() {
                 *) echo null ;;
             esac
         }
-        bashio::services.available() { return 1; }
+        bashio::services.available() { (( ${GUARD_MQTT:-0} )); }
+        bashio::services() { case "$2" in host) echo broker ;; port) echo 1883 ;; *) echo ;; esac; }
         source "$0"
     ' "${RUN}" >> "${WORK}/log" 2>&1 &
     GUARD=$!
@@ -189,6 +192,46 @@ wait_for '[[ "$(status ".check.when")" != null ]]' 15
 expect 'the page knows when it failed' "$(status '[.check.corrupted, (.check.when != null)] | map(tostring) | join(" ")')" 'null true'
 kill -TERM "${GUARD}"
 wait_for '! kill -0 "${GUARD}" 2>/dev/null' 15
+
+echo '# MQTT broker that starts after the app'
+rm -f "${FAKE}/hash_fails"
+export PUBLISHED="${WORK}/published" BROKER_DOWN="${WORK}/broker_down" CG_HOLD_RETRY=1
+: > "${PUBLISHED}"
+touch "${BROKER_DOWN}"
+readonly DEVICE=homeassistant/device/crash_guard/config
+devices() { grep -c "^${DEVICE}	" "${PUBLISHED}"; }
+GUARD_MQTT=1 start_guard
+wait_for 'grep -c "Crash Guard active" "${WORK}/log" | grep -q 3' 30
+expect 'guards without waiting for the broker' "$(grep -c 'Crash Guard active' "${WORK}/log")" 3
+sleep 3
+expect 'warns once that the entities could not be announced' \
+    "$(grep -c 'Entities could not be announced, MQTT broker not reachable' "${WORK}/log")" 1
+expect 'no device message while the broker is away' "$(devices)" 0
+rm "${BROKER_DOWN}"
+wait_for '(( $(devices) > 0 ))' 15
+expect 'device message once the broker is there' \
+    "$(grep "^${DEVICE}	" "${PUBLISHED}" | tail -1 | cut -f2 | jq -c '.components | keys')" \
+    '["corrupted_cache","crashes","memory_lock_problem"]'
+expect 'logs that the entities are announced' "$(grep -c 'Entities announced through MQTT discovery' "${WORK}/log")" 1
+wait_for 'grep -q "^crash_guard/availability	online$" "${PUBLISHED}"' 15
+expect 'online after the device message' \
+    "$(grep -n -e "^${DEVICE}	" -e '^crash_guard/availability	online$' "${PUBLISHED}" | head -2 | cut -d: -f2 | cut -f1 | tr '\n' ' ')" \
+    "${DEVICE} crash_guard/availability "
+wait_for 'grep -q "^crash_guard/crashes	" "${PUBLISHED}"' 15
+expect 'states sent to the broker' "$(grep -c '^crash_guard/crashes	on$' "${PUBLISHED}")" 1
+# The availability connection drops (broker restart): announced again
+sleep 3
+before=$(devices)
+# The stub connection is "sleep 600"; there is no pkill in the image
+for p in /proc/[0-9]*; do
+    [[ "$(tr '\0' ' ' < "${p}/cmdline" 2> /dev/null)" == *'sleep 600 ' ]] && kill "${p#/proc/}"
+done
+wait_for '(( $(devices) > before ))' 15
+expect 'announced again after a new connection' "$(( $(devices) > before ))" 1
+expect 'not logged again' "$(grep -c 'Entities announced through MQTT discovery' "${WORK}/log")" 1
+kill -TERM "${GUARD}"
+wait_for '! kill -0 "${GUARD}" 2>/dev/null' 15
+expect 'offline on stop' "$(tail -1 "${PUBLISHED}")" 'crash_guard/availability	offline'
 
 kill "${FAKE_PID}" 2>/dev/null
 if (( FAILED )); then

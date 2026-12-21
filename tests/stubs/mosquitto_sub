@@ -3,7 +3,12 @@
 # messages matching -t, from ${RETAINED} and from what was published (the
 # last payload per topic, empty = deleted), each followed by an empty line
 # like the payloads that end in a newline. Otherwise it is the availability
-# connection: records its arguments and stays connected until stopped.
+# connection: records its arguments and stays connected until stopped. While
+# the file BROKER_DOWN names exists, it fails as if the broker were away.
+if [[ -n "${BROKER_DOWN:-}" && -e "${BROKER_DOWN}" ]]; then
+    echo 'Error: Connection refused' >&2
+    exit 1
+fi
 filter='' retained=0 args="$*"
 while (( $# )); do
     case "$1" in

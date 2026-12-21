@@ -680,24 +680,52 @@ stop() {
     exit 0
 }
 
-if (( MQTT )); then
-    cg_hold_availability &
-    HOLDER=$!
-    trap stop EXIT TERM INT
-    entities=(corrupted_cache crashes)
+# The device message is announced until the broker takes it, so a broker that
+# starts after the app (at boot) or loses its retained messages still gets
+# it: tried right here, then at the top of every check interval while it has
+# not gone through, and again after every new connection of the availability
+# holder (it touches CG_CONNECTED). Never waits for the broker: the guard
+# works without one.
+ANNOUNCED=0 ANNOUNCE_WARNED=0 ANNOUNCED_ONCE=0
+readonly CG_CONNECTED="${SECRETS}/mqtt.connected"
+announce() {
+    (( MQTT )) || return 0
+    if [[ -e "${CG_CONNECTED}" ]]; then
+        rm -f -- "${CG_CONNECTED}"
+        ANNOUNCED=0
+    fi
+    (( ANNOUNCED )) && return 0
+    local -a entities=(corrupted_cache crashes)
+    local e
     if (( ${#LOCK_BLOCKS[@]} > 0 )); then
         entities+=(memory_lock_problem)
     else
-        cg_drop_state memory_lock_problem
+        cg_drop_state memory_lock_problem 2> /dev/null
     fi
-    cg_announce "${entities[@]}"
+    if ! cg_announce "${entities[@]}"; then
+        if (( ! ANNOUNCE_WARNED )); then
+            bashio::log.warning 'Entities could not be announced, MQTT broker not reachable - retrying every check interval'
+            ANNOUNCE_WARNED=1
+        fi
+        return 1
+    fi
     # The device message has dropped the entities before 2.0.0; only now go
     # their retained states, which Home Assistant would else still read
     for e in ${CG_OLD_STATES}; do
-        cg_drop_state "${e}"
+        cg_drop_state "${e}" 2> /dev/null
     done
-    printf 'online' | cg_pub "${CG_AVAIL}"
-    bashio::log.info 'Entities announced through MQTT discovery'
+    printf 'online' | cg_pub "${CG_AVAIL}" 2> /dev/null
+    # Logged the first time and after an outage, not after every reconnect
+    (( ANNOUNCE_WARNED || ! ANNOUNCED_ONCE )) && bashio::log.info 'Entities announced through MQTT discovery'
+    ANNOUNCED=1 ANNOUNCE_WARNED=0 ANNOUNCED_ONCE=1
+}
+
+if (( MQTT )); then
+    rm -f -- "${CG_CONNECTED}"
+    cg_hold_availability &
+    HOLDER=$!
+    trap stop EXIT TERM INT
+    announce
 else
     bashio::log.info 'No MQTT broker: entities are set through the Home Assistant API'
 fi
@@ -734,6 +762,7 @@ fi
 bashio::log.info "Crash Guard active: ${plan}, crash check every ${INTERVAL}s, ${lock}, known defective pages: $(known_pages)"
 
 while true; do
+    announce
     for t in "${DROP_TIMES[@]}"; do
         now=$(date +%s)
         if schedule_due "${t}" "${now}" "${DONE_AT[${t}]:-}"; then

@@ -43,7 +43,9 @@ cg_credentials() {
 # the app dies; a regular stop publishes "offline" itself. When the
 # connection drops (broker restart, keepalive timeout), the broker sends the
 # last will; after every new connection the holder says "online" again, so
-# the entities do not stay unavailable until the next hourly status.
+# the entities do not stay unavailable until the next hourly status. With
+# CG_CONNECTED set it touches that file after every new connection, so the
+# guard announces the device again (the broker may have lost it).
 cg_hold_availability() {
     local sub=''
     trap '[[ -n "${sub}" ]] && kill "${sub}" 2> /dev/null; exit 0' TERM
@@ -55,6 +57,7 @@ cg_hold_availability() {
         sleep "${CG_HOLD_SETTLE:-2}" & wait $!
         if kill -0 "${sub}" 2> /dev/null; then
             printf 'online' | cg_pub "${CG_AVAIL}" 2> /dev/null
+            [[ -n "${CG_CONNECTED:-}" ]] && touch "${CG_CONNECTED}"
         fi
         wait "${sub}"
         sleep "${CG_HOLD_RETRY:-10}" & wait $!

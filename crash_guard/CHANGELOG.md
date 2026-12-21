@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-21
+
+### Fixed
+
+- The entities reach Home Assistant when the MQTT broker starts after the app, for example at boot: the app announces them again every check interval until the broker takes them, with one warning per outage, and again after every new connection to the broker. Before, the announcement was tried only once at the start, so after an update the old entities stayed and after a fresh install there were none until the app was restarted. Guarding does not wait for the broker
+
 ## [2.6.0] - 2026-12-02
 
 ### Changed
