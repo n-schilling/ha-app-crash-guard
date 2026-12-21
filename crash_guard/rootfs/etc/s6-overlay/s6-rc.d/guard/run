@@ -702,7 +702,8 @@ announce() {
     else
         cg_drop_state memory_lock_problem 2> /dev/null
     fi
-    if ! cg_announce "${entities[@]}"; then
+    # The broker's errors stay off the log: one warning per outage below
+    if ! cg_announce "${entities[@]}" 2> /dev/null; then
         if (( ! ANNOUNCE_WARNED )); then
             bashio::log.warning 'Entities could not be announced, MQTT broker not reachable - retrying every check interval'
             ANNOUNCE_WARNED=1

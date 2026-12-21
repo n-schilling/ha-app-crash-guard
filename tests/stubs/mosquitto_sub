@@ -3,8 +3,10 @@
 # messages matching -t, from ${RETAINED} and from what was published (the
 # last payload per topic, empty = deleted), each followed by an empty line
 # like the payloads that end in a newline. Otherwise it is the availability
-# connection: records its arguments and stays connected until stopped. While
-# the file BROKER_DOWN names exists, it fails as if the broker were away.
+# connection: records its arguments and stays connected until stopped. Like
+# the real one it ends a read of retained messages with 27 (the wait ended).
+# While the file BROKER_DOWN names exists, it fails as if the broker were
+# away; with SUB_FAIL=n the first n reads of retained messages fail so.
 if [[ -n "${BROKER_DOWN:-}" && -e "${BROKER_DOWN}" ]]; then
     echo 'Error: Connection refused' >&2
     exit 1
@@ -18,11 +20,16 @@ while (( $# )); do
     shift
 done
 if (( retained )); then
+    if (( ${SUB_FAIL:-0} )); then
+        calls=$(( $(cat "${PUBLISHED}.subcalls" 2> /dev/null || echo 0) + 1 ))
+        echo "${calls}" > "${PUBLISHED}.subcalls"
+        (( calls <= SUB_FAIL )) && { echo 'Error: Connection refused' >&2; exit 1; }
+    fi
     regex="^$(sed -e 's/[].[*^$()|?{}]/\\&/g' -e 's/+/[^\/]*/g' -e 's/#$/.*/' <<< "${filter}")\$"
     cat "${RETAINED:-/dev/null}" "${PUBLISHED}" 2>/dev/null \
         | awk -F '\t' '{ v[$1] = $2 } END { for (t in v) if (v[t] != "") print t "\t" v[t] }' \
         | awk -F '\t' -v re="${regex}" '$1 ~ re { print; print "" }'
-    exit 0
+    exit 27
 fi
 printf '%s\n' "${args}" >> "${PUBLISHED}.sub"
 exec sleep 600

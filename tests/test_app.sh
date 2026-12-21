@@ -354,6 +354,21 @@ expect 'then left out' "$(last "${DEVICE}" | jq -c '.components | keys')" '["cra
 expect 'its state removed' "$(last crash_guard/memory_lock_problem)|$(last crash_guard/memory_lock_problem/attributes)" '|'
 expect 'unknown state is sent as None' "$(last crash_guard/corrupted_cache)" None
 expect 'state only, no attributes' "$(last crash_guard/crashes)|$(last crash_guard/crashes/attributes)" 'on|'
+# Reads of the broker fail (it went away for a moment; the first two reads:
+# the single entity topics, then the device message): nothing is sent, so a
+# later try still removes what is gone instead of skipping it for good
+: > "${PUBLISHED}"; rm -f "${PUBLISHED}.subcalls"
+printf '%s\t%s\n' "${DEVICE}" '{"components":{"crashes":{"platform":"binary_sensor"},"memory_lock_problem":{"platform":"binary_sensor"}}}' \
+    > "${RETAINED}"
+tries=$(ENTITY_PREFIX=host NAME_PREFIX=Host SLUG=c3edd230_crash_guard DISCOVERY_PREFIX=homeassistant \
+    PATH="/tests/stubs:${PATH}" SUB_FAIL=2 bash -c '
+    declare -a MQ=(-h broker)
+    source /usr/local/lib/crash-guard/entities.sh
+    for _ in 1 2 3; do cg_announce crashes 2> /dev/null && echo sent || echo failed; done' | tr '\n' ' ')
+expect 'a failed read fails the announcement, a later one goes through' "${tries}" 'failed failed sent '
+expect 'and still removes the entity that is gone' \
+    "$(grep "^${DEVICE}	" "${PUBLISHED}" | head -1 | cut -f2 | jq -c .components.memory_lock_problem)" '{"platform":"binary_sensor"}'
+expect 'then leaves it out' "$(last "${DEVICE}" | jq -c '.components | keys')" '["crashes"]'
 status=$(cat "${PUBLISHED}.crashes")
 expect 'program crashes since boot' "$(jq -r .boot <<< "${status}")" 2
 expect 'program crashes in the window, newest first' \

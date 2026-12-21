@@ -7,6 +7,7 @@ All notable changes to this app are documented here. The format follows [Keep a 
 ### Fixed
 
 - The entities reach Home Assistant when the MQTT broker starts after the app, for example at boot: the app announces them again every check interval until the broker takes them, with one warning per outage, and again after every new connection to the broker. Before, the announcement was tried only once at the start, so after an update the old entities stayed and after a fresh install there were none until the app was restarted. Guarding does not wait for the broker
+- An entity that is gone (the memory lock problem without bad pages) is removed from Home Assistant also when the broker could not be read for a moment: such an announcement now fails and is tried again, instead of going out without the removal, which then never came. The MQTT helper is the one shared by all apps
 - The copy tool that keeps evidence and copies of corrupted files refuses a folder in place of the file, or a copy that exists already, quietly as documented, instead of ending with a Python error message
 
 ## [2.6.0] - 2026-12-02
