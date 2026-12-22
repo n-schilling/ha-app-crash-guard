@@ -11,9 +11,10 @@
 #   ingress address 172.30.32.2 a page with the guard's events, read from its
 #   data; it takes a check request
 # - the kernel logged no DENIED line for the profile
-# - the test has teeth: a copy of the profile without the Docker socket rule,
-#   loaded under a name of its own and removed again, is refused by the
-#   kernel and keeps the guard from its main loop
+# - the test has teeth: a copy of the profile without TCP over IPv4 (the
+#   guard's way to the Supervisor), loaded under a name of its own and
+#   removed again, is refused by the kernel and keeps the guard from its
+#   main loop
 #
 # The Docker and Supervisor APIs are tests/fake_host.py in a container of its
 # own (172.30.32.2, "supervisor"); its Docker socket is a file in a temporary
@@ -203,19 +204,19 @@ if (( APPARMOR )); then
     else fail "the kernel refused the profile:"; echo "${found}"; fi
 
     stop
-    echo "--- a profile without the Docker socket rule is caught"
-    sed -e 's/^profile crash_guard /profile crash_guard_mutant /' -e '/^  \/run\/docker.sock rw,$/d' \
+    echo "--- a profile without TCP over IPv4 is caught"
+    sed -e 's/^profile crash_guard /profile crash_guard_mutant /' -e '/^  network inet stream,$/d' \
         "${here}/../crash_guard/apparmor.txt" > "${mutant_file}"
-    grep -q '/run/docker.sock' "${mutant_file}" && fail "the copy still has the Docker socket rule"
+    grep -q 'network inet stream' "${mutant_file}" && fail "the copy still allows TCP over IPv4"
     sudo apparmor_parser -r -W "${mutant_file}"
     start crash_guard_mutant
     if wait_for '[[ -n "$(denials crash_guard_mutant)" ]]' 60; then
-        ok "the kernel refuses the copy: $(denials crash_guard_mutant | grep -o 'operation="[^"]*".*name="[^"]*"' | head -n 1)"
+        ok "the kernel refuses the copy: $(denials crash_guard_mutant | grep -o 'operation=.*' | head -n 1)"
     else
-        fail "no DENIED line for the copy without the Docker socket rule"
+        fail "no DENIED line for the copy without TCP over IPv4"
     fi
     sleep 10
-    (( $(rounds) == 0 )) && ok "and the guard does not reach its main loop" || fail "the guard runs without the Docker socket rule"
+    (( $(rounds) == 0 )) && ok "and the guard does not reach its main loop" || fail "the guard runs without TCP over IPv4"
     sudo apparmor_parser -R "${mutant_file}"
     rm -f "${mutant_file}"
 fi
