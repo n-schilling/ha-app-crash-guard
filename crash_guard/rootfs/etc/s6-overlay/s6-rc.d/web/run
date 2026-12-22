@@ -10,9 +10,10 @@ readonly PRIV=/data/crash_guard
 readonly USER_NAME=cgweb
 
 # The data is root's; the folders pass the group cgweb on to what the guard
-# writes (setgid), and the guard's umask 027 keeps everyone else out. Up to
-# 2.2.0 everything was readable for all, and the page wrote its requests to
-# the data folder itself.
+# writes (setgid), and the guard's umask 027 keeps everyone else out. At every
+# start the group and modes are set again for all of the data, so whatever is
+# there follows these rules; the page writes only its requests, in its own
+# folder.
 # The page's own folder is left out: root never walks into what cgweb can
 # write, and skips files with a second name (a hard link to another file)
 mkdir -p "${PRIV}"

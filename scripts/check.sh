@@ -2,8 +2,9 @@
 # Runs locally what the CI workflow runs, so a push only confirms what already
 # passed here: the changelog check, shellcheck, ruff, the coverage of the
 # Python tests (outside the image), the image build with the tests inside it
-# (app, guard service, web page and tools), the page of that image in a
-# browser (Page) and the test against a real Mosquitto broker. Keep the steps in step with .github/workflows/ci.yaml.
+# (app, guard service, web page and tools), the image started through its
+# init under the AppArmor profile, the page of that image in a browser (Page)
+# and the test against a real Mosquitto broker. Keep the steps in step with .github/workflows/ci.yaml.
 #
 # Usage: scripts/check.sh [--no-docker]
 #
@@ -12,7 +13,9 @@
 # there, else shellcheck runs in its container and ruff through uvx. The app
 # configuration linter (frenck/action-addon-linter) runs in CI only. Page needs
 # uv (Playwright comes through it) and Google Chrome or Playwright's Chromium.
-# Coverage runs with uv on Linux, elsewhere in a Python container.
+# Coverage runs with uv on Linux, elsewhere in a Python container. The
+# AppArmor profile needs Linux with AppArmor and sudo; elsewhere the same test
+# runs unconfined and checks only the start around it.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
@@ -37,7 +40,7 @@ readonly SHELL_SCRIPTS=(
     crash_guard/rootfs/usr/local/lib/crash-guard/ref.sh
     crash_guard/rootfs/usr/local/lib/mqtt-device.sh
     tests/test_broker.sh tests/test_guard.sh tests/stubs/journalctl tests/stubs/mosquitto_pub
-    tests/stubs/mosquitto_sub tests/test_app.sh scripts/check.sh
+    tests/stubs/mosquitto_sub tests/test_app.sh tests/apparmor.sh scripts/check.sh
     crash_guard/rootfs/usr/local/lib/crash-guard/schedule.sh
 )
 
@@ -115,6 +118,12 @@ else
         "${tests[@]}" --entrypoint bash crash-guard:test /tests/test_guard.sh
     run "Test the web page" docker run --rm --network none "${tests[@]}" --entrypoint python3 crash-guard:test \
         -m unittest discover -s /tests -p 'test_*.py'
+    if [[ "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" == Y ]] && sudo -n true 2> /dev/null; then
+        run "AppArmor profile" bash -c 'sudo apparmor_parser -r -W crash_guard/apparmor.txt && tests/apparmor.sh crash-guard:test'
+    else
+        run "Start under init (no AppArmor here)" env APPARMOR=0 tests/apparmor.sh crash-guard:test
+        skipped+=("AppArmor profile (no AppArmor or no sudo; the start ran unconfined)")
+    fi
     if command -v uv > /dev/null; then
         run "Page" uv run --no-project --with "playwright==$PLAYWRIGHT_VERSION" \
             python scripts/screenshots.py --check --image crash-guard:test

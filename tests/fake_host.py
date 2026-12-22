@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A fake host for the guard service: the Docker API on /run/docker.sock and
-the Supervisor (with the Home Assistant API behind it) on port 80, for a
-container started with --add-host supervisor:127.0.0.1.
+the Supervisor (with the Home Assistant API behind it) on port 80 of every
+address: for a container started with --add-host supervisor:127.0.0.1, or for
+the app in a container of its own that reaches this one as "supervisor"
+(tests/apparmor.sh).
 
 Every request is appended to <dir>/requests.jsonl. The test steers the fake
 through files in <dir>:
@@ -11,6 +13,7 @@ through files in <dir>:
                 POST /core/start removes it
   hash_fails    present: the hash helper answers with an error instead of a
                 result
+  options.json  the app's options, as the Supervisor hands them to bashio
 The Home Assistant container has the ID HA_ID; a crashed one that the
 watchdog already replaced is any other ID. Helper containers answer with the
 last line their command would print.
@@ -140,6 +143,8 @@ class Supervisor(Handler):
         if path == "/addons/self/info":
             return self.reply(body={"data": {"protected": (DIR / "protected").exists(),
                                              "slug": "c3edd230_crash_guard", "version": "1.3.2"}})
+        if path == "/addons/self/options/config" and (DIR / "options.json").exists():
+            return self.reply(body={"data": json.loads((DIR / "options.json").read_text())})
         if path == "/jobs/info":
             return self.reply(body={"data": {"jobs": []}})
         if path == "/core/start":
@@ -164,7 +169,7 @@ def main():
     if os.path.exists(SOCKET):
         os.remove(SOCKET)
     docker = UnixServer(SOCKET, Docker)
-    supervisor = ThreadingHTTPServer(("127.0.0.1", 80), Supervisor)
+    supervisor = ThreadingHTTPServer(("", 80), Supervisor)
     threading.Thread(target=docker.serve_forever, daemon=True).start()
     (DIR / "ready").touch()
     supervisor.serve_forever()

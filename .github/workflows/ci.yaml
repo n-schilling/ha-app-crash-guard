@@ -43,7 +43,7 @@ jobs:
           crash_guard/rootfs/usr/local/lib/crash-guard/ref.sh
           crash_guard/rootfs/usr/local/lib/mqtt-device.sh
           tests/test_broker.sh tests/test_guard.sh tests/stubs/*
-          tests/test_app.sh scripts/check.sh
+          tests/test_app.sh tests/apparmor.sh scripts/check.sh
           crash_guard/rootfs/usr/local/lib/crash-guard/schedule.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -106,6 +106,16 @@ jobs:
           docker run --rm --network none
           -v "${PWD}/tests:/tests:ro" --entrypoint python3 crash-guard:test
           -m unittest discover -v -s /tests -p 'test_*.py'
+      - name: AppArmor profile
+        # The runner's kernel enforces AppArmor like Home Assistant OS: the
+        # image starts through its init under the profile, against a fake
+        # Docker and Supervisor API (never the runner's Docker socket, no
+        # privileged helpers). Both legs run natively, so the kernel sees the
+        # programs themselves on each architecture. tests/apparmor.sh names
+        # what stays untested.
+        run: |
+          sudo apparmor_parser -r -W crash_guard/apparmor.txt
+          tests/apparmor.sh crash-guard:test || { sudo dmesg | grep -i apparmor | tail -n 20; exit 1; }
 
   broker:
     name: Against a real MQTT broker
