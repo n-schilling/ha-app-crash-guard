@@ -45,6 +45,7 @@ import stat
 import sys
 import threading
 import time
+from typing import TypedDict
 from urllib.parse import parse_qs, urlencode
 
 LOGGER = logging.getLogger("crash_guard_web")
@@ -76,7 +77,7 @@ LAYER = re.compile(r"^/mnt/data/docker/overlay2/[0-9a-f]{64}(-init)?/diff")
 # A saved copy is named after the file's path below overlay2, with _ for /
 SAVED_LAYER = re.compile(r"^[0-9a-f]{64}(-init)?_diff_")
 
-TEXT = {
+TEXT: dict[str, dict[str, str]] = {
     "en": {
         "title": "Crash Guard",
         "menu": "Menu",
@@ -134,12 +135,6 @@ TEXT = {
         "kind": "Kind",
         "no_cases": "No case yet.",
         "kept": "The newest {} cases are kept.",
-        "kinds": {
-            "check": "Cache check",
-            "drop": "Cache drop",
-            "crash": "Home Assistant crash",
-            "ref": "Reference built",
-        },
         "case_unknown": "This case does not exist (any more).",
         "exit": "Exit code",
         "error": "Error",
@@ -237,12 +232,6 @@ TEXT = {
         "kind": "Art",
         "no_cases": "Noch kein Fall.",
         "kept": "Die neuesten {} Fälle bleiben erhalten.",
-        "kinds": {
-            "check": "Cache-Prüfung",
-            "drop": "Cache geleert",
-            "crash": "Absturz von Home Assistant",
-            "ref": "Referenz gebaut",
-        },
         "case_unknown": "Diesen Fall gibt es (nicht mehr).",
         "exit": "Exit-Code",
         "error": "Fehler",
@@ -282,6 +271,22 @@ TEXT = {
         "log": "Protokoll",
         "newest_cases": "Neueste Fälle",
         "all_cases": "Alle Fälle",
+    },
+}
+
+# The kinds of case, by the end of the case's name
+KINDS: dict[str, dict[str, str]] = {
+    "en": {
+        "check": "Cache check",
+        "drop": "Cache drop",
+        "crash": "Home Assistant crash",
+        "ref": "Reference built",
+    },
+    "de": {
+        "check": "Cache-Prüfung",
+        "drop": "Cache geleert",
+        "crash": "Absturz von Home Assistant",
+        "ref": "Referenz gebaut",
     },
 }
 
@@ -510,15 +515,136 @@ def lines_of(directory: Path, name: str) -> list[str]:
     return lines[1:] if skipped and lines else lines
 
 
-def load_status(data: Path) -> dict | None:
+# STATUS as the guard service writes it. Its values are checked here, where they
+# come in: one of another type counts as missing
+class LockStatus(TypedDict):
+    """The memory lock: cg-lock.py's answer with the guard's additions."""
+
+    error: str | None
+    active: bool | None
+    ready: bool | None
+    config: bool | None
+    managed: bool | None
+    slot: str | None
+    slot_overlay: bool | None
+    other_overlay: bool | None
+    range: str | None
+    outside: list[str]
+    checked: str | None
+
+
+class CheckStatus(TypedDict):
+    corrupted: int | None
+    when: str | None
+
+
+class HaCrash(TypedDict):
+    time: str
+    message: str
+
+
+class ProgramCrash(TypedDict):
+    time: str
+    process: str
+    signal: str
+
+
+class CrashStatus(TypedDict):
+    window_hours: int | None
+    boot: int | None
+    programs_count: int | None
+    programs: list[ProgramCrash]
+    home_assistant: list[HaCrash]
+
+
+class Status(TypedDict):
+    lock: LockStatus | None
+    check: CheckStatus
+    crashes: CrashStatus
+    cases_to_keep: int | None
+    bad_pages: list[str]
+
+
+def _str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _strs(value: object) -> list[str]:
+    return [v for v in _list(value) if isinstance(v, str)]
+
+
+def _dicts(value: object) -> list[dict[str, object]]:
+    return [v for v in _list(value) if isinstance(v, dict)]
+
+
+def parse_status(raw: dict[str, object]) -> Status:
+    lock = _dict(raw.get("lock"))
+    check = _dict(raw.get("check"))
+    crashes = _dict(raw.get("crashes"))
+    return {
+        "lock": {
+            "error": _str(lock.get("error")),
+            "active": _bool(lock.get("active")),
+            "ready": _bool(lock.get("ready")),
+            "config": _bool(lock.get("config")),
+            "managed": _bool(lock.get("managed")),
+            "slot": _str(lock.get("slot")),
+            "slot_overlay": _bool(lock.get("slot_overlay")),
+            "other_overlay": _bool(lock.get("other_overlay")),
+            "range": _str(lock.get("range")),
+            "outside": _strs(lock.get("outside")),
+            "checked": _str(lock.get("checked")),
+        }
+        if lock
+        else None,
+        "check": {"corrupted": _int(check.get("corrupted")), "when": _str(check.get("when"))},
+        "crashes": {
+            "window_hours": _int(crashes.get("window_hours")),
+            "boot": _int(crashes.get("boot")),
+            "programs_count": _int(crashes.get("programs_count")),
+            "programs": [
+                {
+                    "time": _str(e.get("time")) or "",
+                    "process": _str(e.get("process")) or "",
+                    "signal": _str(e.get("signal")) or "",
+                }
+                for e in _dicts(crashes.get("programs"))
+            ],
+            "home_assistant": [
+                {"time": _str(e.get("time")) or "", "message": _str(e.get("message")) or ""}
+                for e in _dicts(crashes.get("home_assistant"))
+            ],
+        },
+        "cases_to_keep": _int(raw.get("cases_to_keep")),
+        "bad_pages": _strs(raw.get("bad_pages")),
+    }
+
+
+def load_status(data: Path) -> Status | None:
     read = read_text(data, STATUS)
     if read is None:
         return None
     try:
-        status = json.loads(read[0])
+        status: object = json.loads(read[0])
     except ValueError:
         return None
-    return status if isinstance(status, dict) else None
+    return parse_status(status) if isinstance(status, dict) else None
 
 
 # --- A check requested on the page --------------------------------------------------------
@@ -607,7 +733,7 @@ def case_time(name: str) -> float | None:
         return None
 
 
-def entries(directory: Path) -> list[os.DirEntry]:
+def entries(directory: Path) -> list[os.DirEntry[str]]:
     try:
         return list(os.scandir(directory))
     except OSError:
@@ -634,7 +760,7 @@ def event_of(events: list[str], case: str) -> str:
     return ""
 
 
-def badpages(data: Path) -> list[dict]:
+def badpages(data: Path) -> list[dict[str, str]]:
     """badpages.log: time, occasion, pfn=…, phys=…, bits=…, variants, page, file."""
     rows = []
     for line in lines_of(data, "badpages.log"):
@@ -654,7 +780,7 @@ def badpages(data: Path) -> list[dict]:
     return rows
 
 
-def checks(data: Path) -> list[dict]:
+def checks(data: Path) -> list[dict[str, str]]:
     """drops.log: time cache=N fresh=N|-"""
     rows = []
     for line in lines_of(data, "drops.log"):
@@ -693,8 +819,9 @@ class Format:
     def __init__(self, lang: str) -> None:
         self.lang = lang
         self.t = TEXT[lang]
+        self.kinds = KINDS[lang]
 
-    def int(self, value: int) -> str:
+    def number(self, value: int) -> str:
         text = f"{value:,}"
         return text.replace(",", ".") if self.lang == "de" else text
 
@@ -719,10 +846,10 @@ class Format:
         return self.when(epoch) if epoch is not None else text
 
     def size(self, n: int) -> str:
-        return f"{self.int(n)} B" if n < 1024 else f"{self.int(round(n / 1024))} KB"
+        return f"{self.number(n)} B" if n < 1024 else f"{self.number(round(n / 1024))} KB"
 
 
-def esc(value) -> str:
+def esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
@@ -756,13 +883,13 @@ def short_path(path: str) -> str:
     return LAYER.sub("", path) or path
 
 
-def yes(t: dict, value) -> str:
+def yes(t: dict[str, str], value: object) -> str:
     return t["unknown"] if value is None else t["yes"] if value else t["no"]
 
 
 # --- The overview ---------------------------------------------------------------------------
-def lock_line(f: Format, status: dict) -> str:
-    t, lock = f.t, status.get("lock")
+def lock_line(f: Format, status: Status) -> str:
+    t, lock = f.t, status["lock"]
     if not lock:
         return line("off", t["lock"], t["no_pages"], tab="lock")
     rng = lock.get("range") or ""
@@ -776,8 +903,8 @@ def lock_line(f: Format, status: dict) -> str:
     return line("bad", t["lock"], text.format(rng), sub, "lock")
 
 
-def cache_line(f: Format, status: dict) -> str:
-    t, check = f.t, status.get("check") or {}
+def cache_line(f: Format, status: Status) -> str:
+    t, check = f.t, status["check"]
     n = check.get("corrupted")
     when = f"{esc(t['checked'])} {esc(f.stamp(check.get('when') or ''))}"
     if n is None:
@@ -789,12 +916,14 @@ def cache_line(f: Format, status: dict) -> str:
     return line("bad", t["cache"], t["cache_bad"].format(n), when, "log")
 
 
-def crash_line(f: Format, status: dict) -> str:
-    t, c = f.t, status.get("crashes") or {}
-    window = f.hours(int(c.get("window_hours") or 24))
-    ha = len(c.get("home_assistant") or [])
-    programs = c.get("programs_count", len(c.get("programs") or []))
-    sub = esc(f"{t['since_boot']}: {c.get('boot', t['unknown'])}")
+def crash_line(f: Format, status: Status) -> str:
+    t, c = f.t, status["crashes"]
+    window = f.hours(c["window_hours"] or 24)
+    ha = len(c["home_assistant"])
+    count = c["programs_count"]
+    programs = len(c["programs"]) if count is None else count
+    boot = t["unknown"] if c["boot"] is None else c["boot"]
+    sub = esc(f"{t['since_boot']}: {boot}")
     if ha or programs:
         return line(
             "bad", t["crashes"], t["crashes_bad"].format(ha, programs, window), sub, "crashes"
@@ -802,8 +931,8 @@ def crash_line(f: Format, status: dict) -> str:
     return line("ok", t["crashes"], t["crashes_ok"].format(window), sub, "crashes")
 
 
-def lock_card(f: Format, status: dict, data: Path) -> str:
-    t, lock = f.t, status.get("lock") or {}
+def lock_card(f: Format, status: Status, data: Path) -> str:
+    t, lock = f.t, status["lock"]
     body = ""
     if lock:
         # The locked range is in the status card already
@@ -817,7 +946,7 @@ def lock_card(f: Format, status: dict, data: Path) -> str:
                 (t["lock_checked"], esc(f.stamp(lock.get("checked") or ""))),
             ]
         )
-    configured = set(status.get("bad_pages") or [])
+    configured = set(status["bad_pages"])
     rows = "".join(
         f'<tr><td class="nowrap">{esc(f.stamp(p["time"]))}<span class="sub">{esc(p["occasion"])}</span></td>'
         f'<td class="mono nowrap">{esc(p["pfn"])}<span class="sub">'
@@ -837,24 +966,25 @@ def lock_card(f: Format, status: dict, data: Path) -> str:
     )
 
 
-def crashes_card(f: Format, status: dict) -> str:
+def crashes_card(f: Format, status: Status) -> str:
     """The crashes within the window, or that there were none."""
-    t, c = f.t, status.get("crashes") or {}
-    window = f.hours(int(c.get("window_hours") or 24))
-    if not (c.get("home_assistant") or c.get("programs")):
+    t, c = f.t, status["crashes"]
+    window = f.hours(c["window_hours"] or 24)
+    if not (c["home_assistant"] or c["programs"]):
+        boot = t["unknown"] if c["boot"] is None else c["boot"]
         return card(
             f"{t['crashes']} · {window}",
             f'<p class="muted">{esc(t["no_crashes"])}</p>'
-            f'<p class="sub">{esc(t["since_boot"])}: {esc(c.get("boot", t["unknown"]))}</p>',
+            f'<p class="sub">{esc(t["since_boot"])}: {esc(boot)}</p>',
         )
     ha = "".join(
-        f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td><td>{esc(e.get("message", ""))}</td></tr>'
-        for e in c.get("home_assistant") or []
+        f'<tr><td class="nowrap">{esc(f.stamp(e["time"]))}</td><td>{esc(e["message"])}</td></tr>'
+        for e in c["home_assistant"]
     )
     programs = "".join(
-        f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td>'
-        f"<td>{esc(e.get('process', ''))}</td><td>{esc(e.get('signal', ''))}</td></tr>"
-        for e in c.get("programs") or []
+        f'<tr><td class="nowrap">{esc(f.stamp(e["time"]))}</td>'
+        f"<td>{esc(e['process'])}</td><td>{esc(e['signal'])}</td></tr>"
+        for e in c["programs"]
     )
     none = f'<p class="muted">{esc(t["no_crashes"])}</p>'
     body = (
@@ -872,13 +1002,13 @@ def crashes_card(f: Format, status: dict) -> str:
             else f'<div class="content">{none}</div>'
         )
     )
-    shown, total = len(c.get("programs") or []), c.get("programs_count", 0)
+    shown, total = len(c["programs"]), c["programs_count"] or 0
     if total > shown:
         body += f'<div class="note">{esc(t["newest"].format(shown, total))}</div>'
     return card(f"{t['crashes']} · {window}", body, padded=False)
 
 
-def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: int = 0) -> str:
+def cases_card(f: Format, status: Status, data: Path, events: list[str], newest: int = 0) -> str:
     """All cases; with newest, only that many, for the overview."""
     t = f.t
     rows = []
@@ -888,7 +1018,7 @@ def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: i
         href = "?" + urlencode({"case": name})
         rows.append(
             f'<tr class="link" data-href="{esc(href)}"><td class="nowrap">{esc(f.when(case_time(name)))}'
-            f'<span class="sub">{esc(t["kinds"].get(kind, kind))}</span></td>'
+            f'<span class="sub">{esc(f.kinds.get(kind, kind))}</span></td>'
             f'<td class="opt">{esc(event_of(events, name))}</td>'
             f'<td class="go"><a href="{esc(href)}" aria-label="{esc(name)}">{icon("chevron")}</a></td></tr>'
         )
@@ -897,7 +1027,7 @@ def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: i
     if newest:
         more = f'<div class="card-actions"><a class="button" href="?tab=cases">{esc(t["all_cases"])}</a></div>'
         return card(t["newest_cases"], table + (more if len(names) > newest else ""), padded=False)
-    keep = status.get("cases_to_keep")
+    keep = status["cases_to_keep"]
     note = f'<div class="note">{esc(t["kept"].format(keep))}</div>' if keep else ""
     return card(t["cases"], table + note, padded=False)
 
@@ -972,7 +1102,7 @@ def view(f: Format, data: Path, now: float, tab: str) -> str:
     return f'<div class="cards"><div>{state}</div><div>{cases_card(f, status, data, events, NEWEST_CASES)}</div></div>'
 
 
-def tabs(t: dict, active: str) -> str:
+def tabs(t: dict[str, str], active: str) -> str:
     links = "".join(
         f'<a class="{"tab active" if tab == active else "tab"}" href="?tab={tab}"'
         f"{' aria-current="page"' if tab == active else ''}>{icon(tab)}<span>{esc(t[label])}</span></a>"
@@ -1015,7 +1145,7 @@ def case_page(f: Format, data: Path, name: str) -> str:
     events = lines_of(data, "events.log")
     facts = [
         (t["time"], esc(f.when(case_time(name)))),
-        (t["kind"], esc(t["kinds"].get(kind, kind))),
+        (t["kind"], esc(f.kinds.get(kind, kind))),
     ]
     message = event_of(events, name)
     if message:
@@ -1023,10 +1153,11 @@ def case_page(f: Format, data: Path, name: str) -> str:
     state = read_text(folder, "state.json")
     if state is not None:
         try:
-            s = json.loads(state[0])
+            raw: object = json.loads(state[0])
         except ValueError:
-            s = None
-        if isinstance(s, dict):
+            raw = None
+        if isinstance(raw, dict):
+            s: dict[str, object] = raw
             facts += [
                 (t["exit"], esc(s.get("ExitCode", t["unknown"]))),
                 (t["oom"], esc(yes(t, s.get("OOMKilled")))),
@@ -1180,7 +1311,9 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "crash-guard-web", self.server_address[1]
 
 
-def handler(data: Path, slug: str | None, allowed: set[str], version: str | None = None):
+def handler(
+    data: Path, slug: str | None, allowed: set[str], version: str | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "crash-guard-web"
 
@@ -1236,7 +1369,9 @@ def handler(data: Path, slug: str | None, allowed: set[str], version: str | None
 
         do_PUT = do_DELETE = do_PATCH = _not_allowed
 
-        def _send(self, code: int, kind: str, body: bytes, extra: dict | None = None) -> None:
+        def _send(
+            self, code: int, kind: str, body: bytes, extra: dict[str, str] | None = None
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -1245,7 +1380,7 @@ def handler(data: Path, slug: str | None, allowed: set[str], version: str | None
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args) -> None:  # no access log
+        def log_message(self, format: str, *args: object) -> None:  # no access log
             pass
 
     return Handler

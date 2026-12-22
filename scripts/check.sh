@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs locally what the CI workflow runs, so a push only confirms what already
-# passed here: the changelog check, shellcheck, ruff, the coverage of the
+# passed here: the changelog check, shellcheck, ruff, mypy, the coverage of the
 # Python tests (outside the image), the image build with the tests inside it
 # (app, guard service, web page and tools), the image started through its
 # init under the AppArmor profile, the page of that image in a browser (Page)
@@ -81,6 +81,8 @@ run "Shell scripts" .github/scripts/pinned.sh shellcheck \
 
 run "Python" .github/scripts/pinned.sh ruff check .
 run "Python format" .github/scripts/pinned.sh ruff format --check .
+# mypy in the version of requirements_test.txt, over the app's own code (mypy.ini)
+run "Strict typing" uv run -q --no-project -p 3.14 --with-requirements requirements_test.txt mypy
 
 readonly COVERAGE_RUN="coverage run -m unittest discover -s tests -p 'test_*.py' && coverage report -m --fail-under=${COVERAGE_MIN}"
 if [[ "$(uname -s)" == Linux ]] && command -v uv > /dev/null; then

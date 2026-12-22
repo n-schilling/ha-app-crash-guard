@@ -47,6 +47,8 @@ MARKER = "# Crash Guard: lock defective RAM areas (do not remove)"
 MARKERS = {MARKER, "# Crash Guard: defekte RAM-Bereiche sperren (nicht entfernen)"}
 # Overlays and config lines this tool owns; anything else is never touched
 OWNED = re.compile(r"^badram-[0-9a-f-]+$")
+# The JSON line this tool prints
+State = dict[str, bool | str | None]
 
 
 def sha(path: str) -> str | None:
@@ -124,11 +126,11 @@ def overlay_state(slot: str, name: str, want: str | None) -> bool | None:
     return sha(os.path.join(slot_dir, "overlays", f"{name}.dtbo")) == want
 
 
-def status(name: str, want: str | None, blocks: list[int], changed: bool = False) -> dict:
+def status(name: str, want: str | None, blocks: list[int], changed: bool = False) -> State:
     cfg = read_config()
     slot = boot_slot(cfg)
     other = {"slot-A": "slot-B", "slot-B": "slot-A"}.get(slot, "")
-    st = {
+    st: State = {
         "active": all(os.path.isdir(os.path.join(DT_RESERVED, f"badram@{a:x}")) for a in blocks),
         "config": has_line(cfg, name),
         "slot": slot,
@@ -140,7 +142,7 @@ def status(name: str, want: str | None, blocks: list[int], changed: bool = False
     return st
 
 
-def install(name: str, src: str, blocks: list[int]) -> dict:
+def install(name: str, src: str, blocks: list[int]) -> State:
     want = sha(src)
     changed = False
     # Both slots: the active one for the next boot, the other one in case an
@@ -202,7 +204,7 @@ def write_config(cfg: str) -> None:
     os.replace(tmp, CONFIG)
 
 
-def remove() -> dict:
+def remove() -> State:
     """Takes out every overlay and config line this tool wrote, nothing else."""
     changed = False
     for slot in ("slot-A", "slot-B"):

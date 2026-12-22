@@ -54,6 +54,10 @@ jobs:
           pip install -r requirements_test.txt
           ruff check .
           ruff format --check .
+      - name: Strict typing
+        # mypy strict over the app's own Python code (mypy.ini); keep in step
+        # with scripts/check.sh
+        run: mypy
       - name: Coverage
         # The Python tests outside the image (Linux: the tools need O_DIRECT
         # and /proc), measured on the app's Python code (.coveragerc). The

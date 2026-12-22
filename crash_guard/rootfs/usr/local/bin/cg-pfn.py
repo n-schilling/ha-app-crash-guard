@@ -13,6 +13,7 @@ physical address cannot be read (not resident any more) is logged with
 pfn=unknown, which the guard service never takes for a defective page.
 """
 
+from collections.abc import Callable
 import ctypes
 import hashlib
 import importlib.util
@@ -22,6 +23,7 @@ import stat
 import struct
 import sys
 import time
+from typing import BinaryIO, TextIO
 
 PAGE = 4096
 REREADS = 5
@@ -35,9 +37,11 @@ LAYERS = "/mnt/data/docker/overlay2/"
 _spec = importlib.util.spec_from_file_location(
     "cg_copy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cg-copy.py")
 )
+if _spec is None or _spec.loader is None:
+    raise ImportError("cg-copy.py not found beside cg-pfn.py")
 _copy = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_copy)
-open_nofollow = _copy.open_nofollow
+open_nofollow: Callable[[str], int] = _copy.open_nofollow
 
 
 def open_layer_file(path: str) -> int | None:
@@ -54,9 +58,9 @@ def open_layer_file(path: str) -> int | None:
     return fd
 
 
-def pfn_of(addr: int, pagemap) -> int:
+def pfn_of(addr: int, pagemap: BinaryIO) -> int:
     pagemap.seek((addr // PAGE) * 8)
-    entry = struct.unpack("Q", pagemap.read(8))[0]
+    entry: int = struct.unpack("Q", pagemap.read(8))[0]
     if not entry >> 63:  # not in RAM
         return 0
     return entry & ((1 << 55) - 1)
@@ -82,7 +86,7 @@ def bitflips(a: bytes, b: bytes) -> int:
     return sum(bin(x ^ y).count("1") for x, y in zip(a, b, strict=False))
 
 
-def locate(path: str, fd: int, pagemap, out, stamp: str, reason: str) -> int:
+def locate(path: str, fd: int, pagemap: BinaryIO, out: TextIO, stamp: str, reason: str) -> int:
     """Logs the differing pages of one file; returns how many."""
     size = os.fstat(fd).st_size
     if size == 0:
