@@ -445,7 +445,7 @@ echo '# Web page without root (web/run)'
 mkdir -p "${WORK}/bin" /data/crash_guard/cases/old /data/crash_guard/ref
 printf 'log' > /data/crash_guard/cases/old/home-assistant.log.fault
 chmod 600 /data/crash_guard/cases/old/home-assistant.log.fault
-touch /data/crash_guard/check.requested /data/crash_guard/check.request /data/crash_guard/status.json
+touch /data/crash_guard/status.json
 # s6-setuidgid records how the page would start
 cat > "${WORK}/bin/s6-setuidgid" <<'STUB'
 #!/bin/bash
@@ -465,7 +465,6 @@ expect 'files readable for the group, not for others' \
     "$(stat -c '%U %G %a' /data/crash_guard/status.json /data/crash_guard/cases/old/home-assistant.log.fault | tr '\n' '|')" \
     'root cgweb 640|root cgweb 640|'
 expect 'the page writes to its own folder only' "$(stat -c '%U %G %a' /data/crash_guard/web)" 'cgweb cgweb 2750'
-expect 'requests of 2.2.0 removed' "$(find /data/crash_guard -maxdepth 1 -name 'check.*' | wc -l | tr -d ' ')" 0
 expect 'the page user cannot reach the Docker socket' "$(id -Gn cgweb)" cgweb
 (umask 027; mkdir -p /data/crash_guard/cases/new; printf x > /data/crash_guard/cases/new/kernel.txt)
 expect 'what the guard writes later gets the group' "$(stat -c '%G %a' /data/crash_guard/cases/new/kernel.txt)" 'cgweb 640'

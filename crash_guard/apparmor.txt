@@ -41,6 +41,7 @@ profile crash_guard flags=(attach_disconnected,mediate_deleted) {
   /package/** ix,
   /command/** ix,
   /etc/s6-overlay/** ix,
+  # Runtime files, also the Docker socket /run/docker.sock
   /run/** rwk,
   /run/ rw,
   # s6-overlay runs the scripts it copied to /run at the start
@@ -63,9 +64,8 @@ profile crash_guard flags=(attach_disconnected,mediate_deleted) {
   /tmp/** rwk,
   /var/tmp/** rwk,
 
-  # Its data: cases, references, state; the Docker socket
+  # Its data: cases, references, state
   /data/** rwk,
-  /run/docker.sock rw,
   /dev/null rw,
   /dev/tty rw,
   /dev/pts/* rw,

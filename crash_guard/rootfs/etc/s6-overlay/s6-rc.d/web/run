@@ -21,7 +21,6 @@ find "${PRIV}" -path "${PRIV}/web" -prune -o \( -type d -o -type f -links 1 \) -
 find "${PRIV}" -path "${PRIV}/web" -prune -o -type d -exec chmod 2750 {} +
 find "${PRIV}" -path "${PRIV}/web" -prune -o -type f -links 1 -exec chmod g+r,g-wx,o-rwx {} +
 install -d -o "${USER_NAME}" -g "${USER_NAME}" -m 0750 "${PRIV}/web"
-rm -f "${PRIV}/check.request" "${PRIV}/check.requested"
 
 bashio::log.info 'Starting the web page'
 exec env -u SUPERVISOR_TOKEN s6-setuidgid "${USER_NAME}" python3 /usr/local/lib/crash_guard_web.py
