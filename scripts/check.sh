@@ -9,8 +9,8 @@
 # Usage: scripts/check.sh [--no-docker]
 #
 # The image is built for the architecture of this machine; CI builds and tests
-# both (amd64, aarch64). shellcheck and ruff come from PATH when they are
-# there, else shellcheck runs in its container and ruff through uvx. The app
+# both (amd64, aarch64). shellcheck and ruff run in their pinned
+# versions (.github/scripts/pinned.sh). The app
 # configuration linter (frenck/action-addon-linter) runs in CI only. Page needs
 # uv (Playwright comes through it) and Google Chrome or Playwright's Chromium.
 # Coverage runs with uv on Linux, elsewhere in a Python container. The
@@ -19,11 +19,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-# ruff in the version of requirements_test.txt, which Dependabot keeps current
-RUFF_VERSION=$(sed -n 's/^ruff==//p' requirements_test.txt)
-readonly RUFF_VERSION
 readonly PLAYWRIGHT_VERSION=1.66.1
-readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.12.0
 # Coverage of the Python tests outside the image; keep in step with the CI workflow
 readonly COVERAGE_MIN=98
 # Where this machine is no Linux (the tools need O_DIRECT and /proc), the
@@ -31,6 +27,7 @@ readonly COVERAGE_MIN=98
 readonly PYTHON_IMAGE=python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 readonly BROKER_IMAGE=eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 readonly SHELL_SCRIPTS=(
+    .github/scripts/*.sh
     crash_guard/rootfs/etc/s6-overlay/s6-rc.d/guard/run
     crash_guard/rootfs/etc/s6-overlay/s6-rc.d/web/run
     crash_guard/rootfs/usr/local/bin/cg-hash.sh
@@ -79,25 +76,11 @@ run "Changelog has the version $version" bash -c \
     '.github/scripts/changelog-section.sh crash_guard/CHANGELOG.md "$1" > /dev/null' _ "$version"
 run "Links of the README and the documents" python3 .github/scripts/check-links.py
 
-if command -v shellcheck > /dev/null; then
-    run "Shell scripts" shellcheck --shell=bash --severity=warning --external-sources "${SHELL_SCRIPTS[@]}"
-elif $docker_ok; then
-    run "Shell scripts" docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" \
-        --shell=bash --severity=warning --external-sources "${SHELL_SCRIPTS[@]}"
-else
-    skipped+=("Shell scripts (neither shellcheck nor Docker)")
-fi
+run "Shell scripts" .github/scripts/pinned.sh shellcheck \
+    --shell=bash --severity=warning --external-sources "${SHELL_SCRIPTS[@]}"
 
-if command -v uvx > /dev/null; then
-    run "Python" uvx "ruff@$RUFF_VERSION" check .
-    run "Python format" uvx "ruff@$RUFF_VERSION" format --check .
-elif command -v ruff > /dev/null; then
-    run "Python (ruff $(ruff --version | cut -d' ' -f2), CI uses $RUFF_VERSION)" \
-        ruff check .
-    run "Python format" ruff format --check .
-else
-    skipped+=("Python (neither uvx nor ruff)")
-fi
+run "Python" .github/scripts/pinned.sh ruff check .
+run "Python format" .github/scripts/pinned.sh ruff format --check .
 
 readonly COVERAGE_RUN="coverage run -m unittest discover -s tests -p 'test_*.py' && coverage report -m --fail-under=${COVERAGE_MIN}"
 if [[ "$(uname -s)" == Linux ]] && command -v uv > /dev/null; then
