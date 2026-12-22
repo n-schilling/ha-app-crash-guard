@@ -15,17 +15,17 @@ order every run, only change when the page does.
 
 from __future__ import annotations
 
-import os
-import pwd
 import itertools
+import os
+from pathlib import Path
+import pwd
 import runpy
 import sys
 import time
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import demo_data  # noqa: E402
+import demo_data
 
 DATA = Path("/data/crash_guard")
 USER = "cgweb"

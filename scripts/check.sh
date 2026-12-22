@@ -89,10 +89,12 @@ else
 fi
 
 if command -v uvx > /dev/null; then
-    run "Python" uvx "ruff@$RUFF_VERSION" check crash_guard/rootfs/usr/local tests scripts
+    run "Python" uvx "ruff@$RUFF_VERSION" check .
+    run "Python format" uvx "ruff@$RUFF_VERSION" format --check .
 elif command -v ruff > /dev/null; then
     run "Python (ruff $(ruff --version | cut -d' ' -f2), CI uses $RUFF_VERSION)" \
-        ruff check crash_guard/rootfs/usr/local tests scripts
+        ruff check .
+    run "Python format" ruff format --check .
 else
     skipped+=("Python (neither uvx nor ruff)")
 fi

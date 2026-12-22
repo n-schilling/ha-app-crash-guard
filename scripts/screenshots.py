@@ -44,40 +44,62 @@ Chromium (`python -m playwright install chromium` once).
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import time
 import urllib.request
-from pathlib import Path
 
 from playwright.sync_api import Frame, Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts/page"))
 
-import demo_data  # noqa: E402
-import ingress  # noqa: E402
+import demo_data
+import ingress
 
 OUT = ROOT / "docs/screenshots"
-VERSION = re.search(r'^version: "?([^"\n]+)"?$', (ROOT / "crash_guard/config.yaml").read_text(), re.M)[1]
+VERSION = re.search(
+    r'^version: "?([^"\n]+)"?$', (ROOT / "crash_guard/config.yaml").read_text(), re.M
+)[1]
 # The name the app store shows; the header must show exactly this
 NAME = re.search(r'^name: "?([^"\n]+)"?$', (ROOT / "crash_guard/config.yaml").read_text(), re.M)[1]
-HOST = "1a2b3c4d-crash-guard"          # the Supervisor names the container's host after the slug
+HOST = "1a2b3c4d-crash-guard"  # the Supervisor names the container's host after the slug
 SLUG = HOST.replace("-", "_")
 SUBNET = "172.30.32.0/23"
 PEER = "172.30.32.2"
 APP_IP = "172.30.33.2"
 TZ = "Europe/Berlin"
 TEXT = {
-    "en": {"as_of": "As of", "refresh": "Refresh", "settings": "Settings", "back": "Back", "menu": "Menu", "case": "Case {}",
-           "tabs": ["Overview", "Memory lock", "Crashes", "Cases", "Log"]},
-    "de": {"as_of": "Stand", "refresh": "Aktualisieren", "settings": "Einstellungen", "back": "Zurück", "menu": "Menü", "case": "Fall {}",
-           "tabs": ["Übersicht", "Speichersperre", "Abstürze", "Fälle", "Protokoll"]},
+    "en": {
+        "as_of": "As of",
+        "refresh": "Refresh",
+        "settings": "Settings",
+        "back": "Back",
+        "menu": "Menu",
+        "case": "Case {}",
+        "tabs": ["Overview", "Memory lock", "Crashes", "Cases", "Log"],
+    },
+    "de": {
+        "as_of": "Stand",
+        "refresh": "Aktualisieren",
+        "settings": "Einstellungen",
+        "back": "Zurück",
+        "menu": "Menü",
+        "case": "Fall {}",
+        "tabs": ["Übersicht", "Speichersperre", "Abstürze", "Fälle", "Protokoll"],
+    },
 }
 # The views (tabs in the header) and where each one is
-TABS = (("overview", "?tab=overview"), ("lock", "?tab=lock"), ("crashes", "?tab=crashes"), ("cases", "?tab=cases"), ("log", "?tab=log"))
+TABS = (
+    ("overview", "?tab=overview"),
+    ("lock", "?tab=lock"),
+    ("crashes", "?tab=crashes"),
+    ("cases", "?tab=cases"),
+    ("log", "?tab=log"),
+)
 SHOTS = (  # page, file, colour scheme, width, from this element to the end
     ("", "overview.png", "light", 1040, None),
     ("?tab=lock", "lock.png", "light", 1040, None),
@@ -104,8 +126,12 @@ def check(ok: bool, what: str) -> None:
 
 
 def docker(*args: str, quiet: bool = True) -> str:
-    return subprocess.run(["docker", *args], check=True, text=True,
-                          stdout=subprocess.PIPE if quiet else None).stdout or ""
+    return (
+        subprocess.run(
+            ["docker", *args], check=True, text=True, stdout=subprocess.PIPE if quiet else None
+        ).stdout
+        or ""
+    )
 
 
 class Containers:
@@ -120,8 +146,11 @@ class Containers:
         page_dir = f"{ROOT / 'scripts/page'}:/page:ro"
         # Another run (of this or another app) may hold the subnet for a moment
         for _ in range(60):
-            made = subprocess.run(["docker", "network", "create", "--subnet", SUBNET, self.name],
-                                  capture_output=True, text=True)
+            made = subprocess.run(
+                ["docker", "network", "create", "--subnet", SUBNET, self.name],
+                capture_output=True,
+                text=True,
+            )
             if made.returncode == 0:
                 break
             print(f"    waiting for {SUBNET}: {made.stderr.strip()}")
@@ -129,13 +158,53 @@ class Containers:
         else:
             raise SystemExit(f"no network {SUBNET}: {made.stderr.strip()}")
         try:
-            docker("run", "-d", "--rm", "--name", f"{self.name}-ingress", "--network", self.name,
-                   "--ip", PEER, "-p", f"127.0.0.1::{ingress.PORT}", "-v", page_dir,
-                   "--entrypoint", "python3", self.image, "/page/ingress.py")
-            docker("run", "-d", "--rm", "--name", f"{self.name}-app", "--network", self.name,
-                   "--ip", APP_IP, "--network-alias", "app", "--hostname", HOST, "--tmpfs", "/data", "-e", f"TZ={TZ}",
-                   "-v", page_dir, "--entrypoint", "python3", self.image, "/page/serve.py")
-            self.port = int(docker("port", f"{self.name}-ingress", str(ingress.PORT)).split(":")[-1])
+            docker(
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                f"{self.name}-ingress",
+                "--network",
+                self.name,
+                "--ip",
+                PEER,
+                "-p",
+                f"127.0.0.1::{ingress.PORT}",
+                "-v",
+                page_dir,
+                "--entrypoint",
+                "python3",
+                self.image,
+                "/page/ingress.py",
+            )
+            docker(
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                f"{self.name}-app",
+                "--network",
+                self.name,
+                "--ip",
+                APP_IP,
+                "--network-alias",
+                "app",
+                "--hostname",
+                HOST,
+                "--tmpfs",
+                "/data",
+                "-e",
+                f"TZ={TZ}",
+                "-v",
+                page_dir,
+                "--entrypoint",
+                "python3",
+                self.image,
+                "/page/serve.py",
+            )
+            self.port = int(
+                docker("port", f"{self.name}-ingress", str(ingress.PORT)).split(":")[-1]
+            )
             self._wait()
         except BaseException:
             self.__exit__()
@@ -170,7 +239,9 @@ def watch(page: Page) -> list[str]:
     """Console errors, uncaught errors and dialogs of the page, as they come."""
     problems: list[str] = []
     page.add_init_script(CSP_WATCH)
-    page.on("console", lambda m: problems.append(f"console: {m.text}") if m.type == "error" else None)
+    page.on(
+        "console", lambda m: problems.append(f"console: {m.text}") if m.type == "error" else None
+    )
     page.on("pageerror", lambda e: problems.append(f"error: {e}"))
 
     def dialog(d) -> None:
@@ -185,8 +256,15 @@ def csp(page: Page) -> list[str]:
     return [v for frame in page.frames for v in (frame.evaluate("window.__csp || []") or [])]
 
 
-def header(page: Page | Frame, lang: str, sub: bool, phone: bool, where: str, tab: str = "overview",
-           safe: tuple[int, int] = (0, 0)) -> None:
+def header(
+    page: Page | Frame,
+    lang: str,
+    sub: bool,
+    phone: bool,
+    where: str,
+    tab: str = "overview",
+    safe: tuple[int, int] = (0, 0),
+) -> None:
     """The header as Home Assistant's own pages draw it (hass-tabs-subpage, STANDARD.md §7): phone is
     Home Assistant's narrow (below 870 px), safe the insets top and bottom the page keeps clear of."""
     t = TEXT[lang]
@@ -249,97 +327,181 @@ def header(page: Page | Frame, lang: str, sub: bool, phone: bool, where: str, ta
         check(False, f"{where}: a header")
         return
     check(h["narrow"] == phone, f"{where}: html.narrow {phone}")
-    check(abs(h["top"]) < 0.5 and abs(h["height"] - 56 - safe[0]) < 0.5,
-          f"{where}: header from the top, 56 + {safe[0]} px high ({h['top']}, {h['height']})")
-    check(h["outside"] == [], f"{where}: menu or back arrow and buttons within the header ({h['outside']} outside)")
+    check(
+        abs(h["top"]) < 0.5 and abs(h["height"] - 56 - safe[0]) < 0.5,
+        f"{where}: header from the top, 56 + {safe[0]} px high ({h['top']}, {h['height']})",
+    )
+    check(
+        h["outside"] == [],
+        f"{where}: menu or back arrow and buttons within the header ({h['outside']} outside)",
+    )
     check(h["bars"] == 0, f"{where}: no other bar at the bottom ({h['bars']})")
     if sub:
         b = h["back"] or {}
-        check(h["tags"] == ["a.icon-button.back", "h1", "div.actions"]
-              and b == {"first": True, "href": "?tab=cases", "title": t["back"], "icon": True, "shown": True},
-              f"{where}: back arrow to the cases, the h1, the actions ({h['tags']}, {h['back']})")
-        check(h["tabs"] is None and h["menu"] is None, f"{where}: no tabs and no menu button on a subpage")
+        check(
+            h["tags"] == ["a.icon-button.back", "h1", "div.actions"]
+            and b
+            == {
+                "first": True,
+                "href": "?tab=cases",
+                "title": t["back"],
+                "icon": True,
+                "shown": True,
+            },
+            f"{where}: back arrow to the cases, the h1, the actions ({h['tags']}, {h['back']})",
+        )
+        check(
+            h["tabs"] is None and h["menu"] is None,
+            f"{where}: no tabs and no menu button on a subpage",
+        )
         # A case is titled by its name ("Case 20261105-163002-check")
         case = (re.search(r"[?&]case=([^&#]+)", page.url) or [None, ""])[1]
-        check(bool(case) and h["h1"] == t["case"].format(case) and not h["h1Hidden"],
-              f"{where}: h1 is the case's name ({h['h1']!r})")
+        check(
+            bool(case) and h["h1"] == t["case"].format(case) and not h["h1Hidden"],
+            f"{where}: h1 is the case's name ({h['h1']!r})",
+        )
     else:
-        check(h["tags"] == ["a.icon-button.menu", "h1.name", "nav.tabs", "div.actions"],
-              f"{where}: the menu button, h1, the tabs and the actions ({h['tags']})")
+        check(
+            h["tags"] == ["a.icon-button.menu", "h1.name", "nav.tabs", "div.actions"],
+            f"{where}: the menu button, h1, the tabs and the actions ({h['tags']})",
+        )
         check(h["h1"] == NAME, f"{where}: h1 is the name of config.yaml ({h['h1']!r} vs {NAME!r})")
         check(h["h1Hidden"] and not h["brand"], f"{where}: with tabs no icon and no visible name")
         m = h["menu"] or {}
-        check(m.get("first") and m.get("ha") and m.get("role") == "button" and m.get("title") == t["menu"] == m.get("label")
-              and m.get("icon") and m.get("shown") == phone, f"{where}: menu button first, {'shown' if phone else 'hidden'} ({m})")
+        check(
+            m.get("first")
+            and m.get("ha")
+            and m.get("role") == "button"
+            and m.get("title") == t["menu"] == m.get("label")
+            and m.get("icon")
+            and m.get("shown") == phone,
+            f"{where}: menu button first, {'shown' if phone else 'hidden'} ({m})",
+        )
         tabs = h["tabs"] or {}
-        check(tabs.get("labels") == t["tabs"] and tabs.get("hrefs") == [href for _, href in TABS],
-              f"{where}: the tabs ({tabs.get('labels')}, {tabs.get('hrefs')})")
-        check(tabs.get("active") == [dict(TABS)[tab]], f"{where}: {tab} is the active tab ({tabs.get('active')})")
+        check(
+            tabs.get("labels") == t["tabs"] and tabs.get("hrefs") == [href for _, href in TABS],
+            f"{where}: the tabs ({tabs.get('labels')}, {tabs.get('hrefs')})",
+        )
+        check(
+            tabs.get("active") == [dict(TABS)[tab]],
+            f"{where}: {tab} is the active tab ({tabs.get('active')})",
+        )
         check(bool(tabs.get("icons")), f"{where}: every tab with its icon")
         if phone:
-            check(tabs.get("fixed") and abs(tabs.get("bottom", 1)) < 0.5 and tabs.get("pad") == f"{safe[1]}px"
-                  and tabs.get("onScreen") and not any(tabs.get("line", [])),
-                  f"{where}: tabs in a bar at the bottom, {safe[1]} px clear of the home bar, all on the screen ({tabs})")
+            check(
+                tabs.get("fixed")
+                and abs(tabs.get("bottom", 1)) < 0.5
+                and tabs.get("pad") == f"{safe[1]}px"
+                and tabs.get("onScreen")
+                and not any(tabs.get("line", [])),
+                f"{where}: tabs in a bar at the bottom, {safe[1]} px clear of the home bar, all on the screen ({tabs})",
+            )
         else:
-            check(not tabs.get("fixed") and tabs.get("row") and tabs.get("centred")
-                  and tabs.get("line") == [href == dict(TABS)[tab] for _, href in TABS],
-                  f"{where}: tabs centred in the header's row, a line under the active one, no bottom bar ({tabs})")
+            check(
+                not tabs.get("fixed")
+                and tabs.get("row")
+                and tabs.get("centred")
+                and tabs.get("line") == [href == dict(TABS)[tab] for _, href in TABS],
+                f"{where}: tabs centred in the header's row, a line under the active one, no bottom bar ({tabs})",
+            )
     check(h["tags"][-1] == "div.actions", f"{where}: .actions last in the header")
     a = h["actions"]
-    check(len(a) == 3, f"{where}: exactly stamp, refresh, settings in .actions ({[x['tag'] for x in a]})")
+    check(
+        len(a) == 3,
+        f"{where}: exactly stamp, refresh, settings in .actions ({[x['tag'] for x in a]})",
+    )
     if len(a) != 3:
         return
     stamp, refresh, settings = a
-    check(stamp["tag"] == "span" and stamp["cls"] == "stamp opt"
-          and re.fullmatch(rf"{t['as_of']} \d\d:\d\d:\d\d", stamp["text"]) is not None,
-          f"{where}: stamp ({stamp['text']!r})")
+    check(
+        stamp["tag"] == "span"
+        and stamp["cls"] == "stamp opt"
+        and re.fullmatch(rf"{t['as_of']} \d\d:\d\d:\d\d", stamp["text"]) is not None,
+        f"{where}: stamp ({stamp['text']!r})",
+    )
     check(stamp["shown"] != phone, f"{where}: stamp {'hidden' if phone else 'shown'}")
-    check(refresh["tag"] == "a" and refresh["cls"] == "icon-button" and refresh["id"] == "refresh"
-          and refresh["href"] == "" and refresh["role"] == "button" and refresh["title"] == t["refresh"]
-          and refresh["icon"], f"{where}: refresh button")
-    check(settings["tag"] == "a" and settings["cls"] == "icon-button" and settings["target"] == "_top"
-          and settings["href"] == f"/config/app/{SLUG}/config" and settings["title"] == t["settings"]
-          and settings["icon"], f"{where}: settings link ({settings['href']}, target {settings['target']})")
+    check(
+        refresh["tag"] == "a"
+        and refresh["cls"] == "icon-button"
+        and refresh["id"] == "refresh"
+        and refresh["href"] == ""
+        and refresh["role"] == "button"
+        and refresh["title"] == t["refresh"]
+        and refresh["icon"],
+        f"{where}: refresh button",
+    )
+    check(
+        settings["tag"] == "a"
+        and settings["cls"] == "icon-button"
+        and settings["target"] == "_top"
+        and settings["href"] == f"/config/app/{SLUG}/config"
+        and settings["title"] == t["settings"]
+        and settings["icon"],
+        f"{where}: settings link ({settings['href']}, target {settings['target']})",
+    )
 
 
 def in_frame(page: Page, wide: bool, safe: tuple[int, int]) -> Frame:
     """The app's frame in the stand-in for Home Assistant, once the page has subscribed."""
     page.frame_locator("#ingress").locator("body > header h1").wait_for(state="attached")
     page.wait_for_function("window.__safe !== null")
-    page.wait_for_timeout(500)  # room for the answer, and for any further message, which must not loop
+    page.wait_for_timeout(
+        500
+    )  # room for the answer, and for any further message, which must not loop
     app = next(f for f in page.frames if f.parent_frame is not None)
     app.wait_for_selector("html:not(.narrow)" if wide else "html.narrow", state="attached")
     if safe != (0, 0):
-        app.wait_for_function("getComputedStyle(document.documentElement)"
-                              f".getPropertyValue('--safe-area-inset-top').trim() === '{safe[0]}px'")
+        app.wait_for_function(
+            "getComputedStyle(document.documentElement)"
+            f".getPropertyValue('--safe-area-inset-top').trim() === '{safe[0]}px'"
+        )
     return app
 
 
-def frame_checks(page: Page, app: Frame, lang: str, wide: bool, safe: tuple[int, int], where: str) -> None:
+def frame_checks(
+    page: Page, app: Frame, lang: str, wide: bool, safe: tuple[int, int], where: str
+) -> None:
     """What the page asked of Home Assistant (the stand-in records it) and where its frame sits."""
     seen = page.evaluate("""() => ({kiosk: window.__kiosk, safe: window.__safe, menu: window.__menu,
       messages: window.__messages.map((m) => m.type + (m.type.endsWith("/subscribe-properties") ? ":" + m.kioskMode : "")),
       bar: getComputedStyle(document.getElementById("ha-bar")).display !== "none",
       frame: (() => { const r = document.getElementById("ingress").getBoundingClientRect(); return [r.top, r.bottom - innerHeight]; })()})""")
-    check(seen["kiosk"] is (not wide), f"{where}: kiosk mode {'not ' if wide else ''}requested ({seen['messages']})")
-    check(seen["safe"] is True, f"{where}: the page keeps clear of the notch itself (handleSafeArea)")
+    check(
+        seen["kiosk"] is (not wide),
+        f"{where}: kiosk mode {'not ' if wide else ''}requested ({seen['messages']})",
+    )
+    check(
+        seen["safe"] is True, f"{where}: the page keeps clear of the notch itself (handleSafeArea)"
+    )
     check(not seen["bar"], f"{where}: no bar of Home Assistant above the app")
     check(seen["frame"] == [0, 0], f"{where}: the frame fills the window ({seen['frame']})")
     check(len(seen["messages"]) <= 2, f"{where}: no loop of messages ({seen['messages']})")
     header(app, lang, False, not wide, where, "overview", safe)
-    check(app.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"{where}: no sideways scrolling")
+    check(
+        app.evaluate("document.documentElement.scrollWidth <= innerWidth"),
+        f"{where}: no sideways scrolling",
+    )
 
 
 def ha_frame(browser, c: Containers) -> None:
     """Home Assistant's part of the frame (scripts/page/ingress.py plays it): kiosk mode only
     while narrow, the notch and the home bar by Home Assistant's insets, the menu button."""
-    for width, height, safe, lang in ((1200, 760, (0, 0), "en"), (390, 844, (47, 34), "de"), (390, 844, (0, 0), "en")):
+    for width, height, safe, lang in (
+        (1200, 760, (0, 0), "en"),
+        (390, 844, (47, 34), "de"),
+        (390, 844, (0, 0), "en"),
+    ):
         wide = width > 870
-        where = f"frame, {width} px" + (f", notch {safe[0]} px, home bar {safe[1]} px" if safe != (0, 0) else "")
+        where = f"frame, {width} px" + (
+            f", notch {safe[0]} px, home bar {safe[1]} px" if safe != (0, 0) else ""
+        )
         print(f"==> {where}")
-        context = browser.new_context(viewport={"width": width, "height": height}, color_scheme="dark",
-                                      locale="de-DE" if lang == "de" else "en-US",
-                                      extra_http_headers={"Accept-Language": lang})
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            color_scheme="dark",
+            locale="de-DE" if lang == "de" else "en-US",
+            extra_http_headers={"Accept-Language": lang},
+        )
         page = context.new_page()
         problems = watch(page)
         page.goto(c.outer() + ("?safe=" + ",".join(map(str, safe)) if safe != (0, 0) else ""))
@@ -348,29 +510,50 @@ def ha_frame(browser, c: Containers) -> None:
         if not wide:
             app.locator("header .menu").click()
             page.wait_for_timeout(300)  # the message reaches Home Assistant after the click
-            check(page.evaluate("window.__menu") == 1, f"{where}: the menu button opens Home Assistant's sidebar")
+            check(
+                page.evaluate("window.__menu") == 1,
+                f"{where}: the menu button opens Home Assistant's sidebar",
+            )
             if safe != (0, 0):
                 # Wider than narrow and back: kiosk mode off (Home Assistant's bar back), then on again
                 page.set_viewport_size({"width": 1200, "height": height})
                 app.wait_for_selector("html:not(.narrow)", state="attached")
                 page.wait_for_timeout(300)
-                check(page.evaluate("window.__kiosk") is False, f"{where}: wide again, kiosk mode off")
+                check(
+                    page.evaluate("window.__kiosk") is False, f"{where}: wide again, kiosk mode off"
+                )
                 page.set_viewport_size({"width": width, "height": height})
                 app.wait_for_selector("html.narrow", state="attached")
                 page.wait_for_timeout(300)
                 sent = page.evaluate("""window.__messages.filter((m) => m.type.endsWith("-properties"))
                     .map((m) => m.type.split("/")[1] + (m.type.endsWith("/subscribe-properties") ? ":" + m.kioskMode : ""))""")
-                check(page.evaluate("window.__kiosk") is True and sent == [
-                    "subscribe-properties:true", "unsubscribe-properties", "subscribe-properties:false",
-                    "subscribe-properties:true"], f"{where}: narrow again, kiosk mode on, no more messages ({sent})")
+                check(
+                    page.evaluate("window.__kiosk") is True
+                    and sent
+                    == [
+                        "subscribe-properties:true",
+                        "unsubscribe-properties",
+                        "subscribe-properties:false",
+                        "subscribe-properties:true",
+                    ],
+                    f"{where}: narrow again, kiosk mode on, no more messages ({sent})",
+                )
                 header(app, lang, False, True, where, "overview", safe)
             # A case on the phone: the back arrow below the notch, no menu, no bottom bar
             with page.expect_event("framenavigated", predicate=lambda f, app=app: f is app):
-                app.evaluate(f"setTimeout(() => {{ location.href = '?case={demo_data.CRASH}'; }}, 0)")
+                app.evaluate(
+                    f"setTimeout(() => {{ location.href = '?case={demo_data.CRASH}'; }}, 0)"
+                )
             app.locator("body > header > a.back").wait_for()
             header(app, lang, True, True, f"{where}, a case", safe=safe)
-            check(app.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"{where}, a case: no sideways scrolling")
-        check(not problems and not csp(page), f"{where}: no console errors, no CSP violations ({problems + csp(page)})")
+            check(
+                app.evaluate("document.documentElement.scrollWidth <= innerWidth"),
+                f"{where}, a case: no sideways scrolling",
+            )
+        check(
+            not problems and not csp(page),
+            f"{where}: no console errors, no CSP violations ({problems + csp(page)})",
+        )
         context.close()
 
 
@@ -384,16 +567,24 @@ def look(page: Page, where: str) -> None:
 
 def run_checks(c: Containers, browser, shots: Path | None) -> None:
     # (label, query, active tab); without tab (and with a bare ?) the first view
-    pages = [("no tab", "", "overview"), ("bare ?", "?", "overview"), *((tab, href, tab) for tab, href in TABS),
-             ("crash case", f"?case={demo_data.CRASH}", ""), ("check case", f"?case={demo_data.CHECK}", "")]
+    pages = [
+        ("no tab", "", "overview"),
+        ("bare ?", "?", "overview"),
+        *((tab, href, tab) for tab, href in TABS),
+        ("crash case", f"?case={demo_data.CRASH}", ""),
+        ("check case", f"?case={demo_data.CHECK}", ""),
+    ]
     backgrounds: dict[str, str] = {}
     for lang in ("en", "de"):
         for scheme, width in (("light", 1040), ("dark", 1040), ("light", 390)):
             phone = width <= 870  # Home Assistant's narrow
-            context = browser.new_context(viewport={"width": width, "height": 800}, color_scheme=scheme,
-                                          locale="de-DE" if lang == "de" else "en-US",
-                                          extra_http_headers={"Accept-Language": lang},
-                                          device_scale_factor=2 if phone else 1)
+            context = browser.new_context(
+                viewport={"width": width, "height": 800},
+                color_scheme=scheme,
+                locale="de-DE" if lang == "de" else "en-US",
+                extra_http_headers={"Accept-Language": lang},
+                device_scale_factor=2 if phone else 1,
+            )
             page = context.new_page()
             problems = watch(page)
             for label, query, tab in pages:
@@ -404,25 +595,38 @@ def run_checks(c: Containers, browser, shots: Path | None) -> None:
                 header(page, lang, "case=" in query, phone, where, tab)
                 look(page, where)
                 if not query and not phone:
-                    backgrounds[scheme] = page.evaluate("getComputedStyle(document.body).backgroundColor")
-            check(not problems and not csp(page), f"{lang}, {scheme}, {width} px: no console errors, "
-                  f"no CSP violations ({problems + csp(page)})")
+                    backgrounds[scheme] = page.evaluate(
+                        "getComputedStyle(document.body).backgroundColor"
+                    )
+            check(
+                not problems and not csp(page),
+                f"{lang}, {scheme}, {width} px: no console errors, "
+                f"no CSP violations ({problems + csp(page)})",
+            )
             context.close()
-    check(backgrounds.get("light") != backgrounds.get("dark"),
-          f"dark mode changes the colours ({backgrounds})")
+    check(
+        backgrounds.get("light") != backgrounds.get("dark"),
+        f"dark mode changes the colours ({backgrounds})",
+    )
 
     # Pictures before the check button changes the overview
     if shots:
         for query, file, scheme, width, selector in SHOTS:
-            page = browser.new_page(viewport={"width": width, "height": 800}, color_scheme=scheme,
-                                    extra_http_headers={"Accept-Language": "en"},
-                                    device_scale_factor=2 if width < 600 else 1)
+            page = browser.new_page(
+                viewport={"width": width, "height": 800},
+                color_scheme=scheme,
+                extra_http_headers={"Accept-Language": "en"},
+                device_scale_factor=2 if width < 600 else 1,
+            )
             page.goto(c.url(query))
             if selector:
                 top = page.locator(selector).bounding_box()["y"] - 16
                 height = page.evaluate("document.documentElement.scrollHeight") - top
-                page.screenshot(path=str(shots / file), full_page=True,
-                                clip={"x": 0, "y": top, "width": width, "height": height})
+                page.screenshot(
+                    path=str(shots / file),
+                    full_page=True,
+                    clip={"x": 0, "y": top, "width": width, "height": height},
+                )
             else:
                 page.screenshot(path=str(shots / file), full_page=True)
             page.close()
@@ -431,12 +635,17 @@ def run_checks(c: Containers, browser, shots: Path | None) -> None:
     ha_frame(browser, c)
 
     print("==> in Home Assistant's frame, through the ingress")
-    page = browser.new_page(viewport={"width": 1040, "height": 800}, extra_http_headers={"Accept-Language": "en"})
+    page = browser.new_page(
+        viewport={"width": 1040, "height": 800}, extra_http_headers={"Accept-Language": "en"}
+    )
     problems = watch(page)
     page.goto(c.outer())
     frame = page.frame_locator("#ingress")
     frame.locator("body > header h1").wait_for(state="attached")
-    check(frame.locator("body > header h1").text_content() == NAME, "frame: the page shows in the iframe")
+    check(
+        frame.locator("body > header h1").text_content() == NAME,
+        "frame: the page shows in the iframe",
+    )
     app = next(f for f in page.frames if f.url.startswith(c.url()))
     before = frame.locator("body > header .stamp").text_content()
     with page.expect_event("framenavigated", predicate=lambda f: f is app):
@@ -450,7 +659,10 @@ def run_checks(c: Containers, browser, shots: Path | None) -> None:
     with page.expect_event("framenavigated", predicate=lambda f: f is app):
         button.click()
     frame.locator("#check-now").wait_for()
-    check(frame.locator("#check-now").is_disabled(), "frame: check requested through the ingress (button now waits)")
+    check(
+        frame.locator("#check-now").is_disabled(),
+        "frame: check requested through the ingress (button now waits)",
+    )
     frame.locator("tr[data-href]").first.click()
     frame.locator("body > header > a.back").wait_for()
     check("case=" in app.url, f"frame: a case opens ({app.url})")
@@ -458,11 +670,17 @@ def run_checks(c: Containers, browser, shots: Path | None) -> None:
     details.locator("summary").click()
     pre = details.locator("pre")
     page.wait_for_function("(el) => el.textContent.length > 0", arg=pre.element_handle())
-    check("Segmentation fault" in (pre.text_content() or ""), "frame: an evidence file loads through the ingress")
+    check(
+        "Segmentation fault" in (pre.text_content() or ""),
+        "frame: an evidence file loads through the ingress",
+    )
     frame.locator("body > header > a.back").click()
     frame.locator("body > header > nav.tabs").wait_for()
     check(app.url == c.url("?tab=cases"), f"frame: the back arrow leads to the cases ({app.url})")
-    check(frame.locator("nav.tabs > a.tab.active").text_content() == "Cases", "frame: the Cases tab is active")
+    check(
+        frame.locator("nav.tabs > a.tab.active").text_content() == "Cases",
+        "frame: the Cases tab is active",
+    )
     # Tabs are links: the view is in the URL, so reload and back keep it
     with page.expect_event("framenavigated", predicate=lambda f: f is app):
         frame.locator("nav.tabs > a.tab", has_text="Log").click()
@@ -479,28 +697,50 @@ def run_checks(c: Containers, browser, shots: Path | None) -> None:
     with page.expect_event("framenavigated", predicate=lambda f: f is app):
         frame.locator("nav.tabs > a.tab", has_text="Overview").click()
     frame.locator("#check-now").wait_for()
-    check(frame.locator("a.state[href='?tab=lock']").count() == 1, "frame: the status lines lead to their views")
-    check(not problems and not csp(page), f"frame: no console errors, no CSP violations ({problems + csp(page)})")
+    check(
+        frame.locator("a.state[href='?tab=lock']").count() == 1,
+        "frame: the status lines lead to their views",
+    )
+    check(
+        not problems and not csp(page),
+        f"frame: no console errors, no CSP violations ({problems + csp(page)})",
+    )
     page.close()
 
     # The browser asks for English; the page follows Home Assistant's language
     # (share/ha-app/ha-lang.js): one reload when it changes, none when not
     print("==> in Home Assistant's language, not the browser's")
-    context = browser.new_context(viewport={"width": 1040, "height": 800}, locale="en-US",
-                                  extra_http_headers={"Accept-Language": "en"})
+    context = browser.new_context(
+        viewport={"width": 1040, "height": 800},
+        locale="en-US",
+        extra_http_headers={"Accept-Language": "en"},
+    )
     page = context.new_page()
     problems = watch(page)
-    for ha_lang, lang, expected in (("de", "de", 2), ("de", "de", 1), ("en-GB", "en", 2), ("fr", "en", 2),
-                                    ("fr", "en", 1)):
+    for ha_lang, lang, expected in (
+        ("de", "de", 2),
+        ("de", "de", 1),
+        ("en-GB", "en", 2),
+        ("fr", "en", 2),
+        ("fr", "en", 1),
+    ):
         where = f"Home Assistant in {ha_lang}"
         app, loads = in_home_assistant(page, c, ha_lang)
-        shown = app.evaluate("[document.documentElement.lang, getComputedStyle(document.documentElement).visibility]")
+        shown = app.evaluate(
+            "[document.documentElement.lang, getComputedStyle(document.documentElement).visibility]"
+        )
         check(shown == [lang, "visible"], f"{where}: page in {lang} and shown ({shown})")
         check(loads == expected, f"{where}: loaded {expected} time(s) ({loads})")
         header(app, lang, False, False, where)
         held = [(k["value"], k["path"]) for k in context.cookies() if k["name"] == "ha_lang"]
-        check(held == [(ha_lang.split("-")[0], f"{ingress.PREFIX}/")], f"{where}: cookie for the ingress path ({held})")
-    check(not problems and not csp(page), f"language: no console errors, no CSP violations ({problems + csp(page)})")
+        check(
+            held == [(ha_lang.split("-")[0], f"{ingress.PREFIX}/")],
+            f"{where}: cookie for the ingress path ({held})",
+        )
+    check(
+        not problems and not csp(page),
+        f"language: no console errors, no CSP violations ({problems + csp(page)})",
+    )
     context.close()
 
 
@@ -530,7 +770,15 @@ def main() -> None:
     image = args.image
     if not image:
         image = "crash-guard:page"
-        docker("build", "-q", "--build-arg", f"BUILD_VERSION={VERSION}", "-t", image, str(ROOT / "crash_guard"))
+        docker(
+            "build",
+            "-q",
+            "--build-arg",
+            f"BUILD_VERSION={VERSION}",
+            "-t",
+            image,
+            str(ROOT / "crash_guard"),
+        )
     shots = None if args.check else OUT
     if shots:
         shots.mkdir(parents=True, exist_ok=True)

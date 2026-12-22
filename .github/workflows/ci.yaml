@@ -51,7 +51,8 @@ jobs:
       - name: Python
         run: |
           pip install -r requirements_test.txt
-          ruff check crash_guard/rootfs/usr/local tests scripts
+          ruff check .
+          ruff format --check .
       - name: Coverage
         # The Python tests outside the image (Linux: the tools need O_DIRECT
         # and /proc), measured on the app's Python code (.coveragerc). The

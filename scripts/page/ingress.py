@@ -31,8 +31,8 @@ Standard library only; it runs with the python3 of the app's image.
 from __future__ import annotations
 
 import http.client
-import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import re
 from urllib.parse import parse_qs
 
 TOKEN = "Zm9vYmFyLWRlbW8tdG9rZW4"
@@ -40,8 +40,17 @@ PREFIX = f"/api/hassio_ingress/{TOKEN}"
 APP = ("app", 8099)
 PORT = 8000
 # Not passed on, in either direction
-HOP = {"connection", "keep-alive", "transfer-encoding", "upgrade", "host", "content-length",
-       "proxy-connection", "te", "trailer"}
+HOP = {
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "content-length",
+    "proxy-connection",
+    "te",
+    "trailer",
+}
 OUTER = f"""<!doctype html><html><head><meta charset="utf-8"><title>Home Assistant</title><link rel="icon" href="data:,">
 <style>html, body {{ margin: 0; height: 100%; }}
 body {{ display: flex; flex-direction: column; }}
@@ -118,10 +127,14 @@ class Handler(BaseHTTPRequestHandler):
             # Home Assistant has one; without it Chrome may log a 404 as a console error
             self._reply(204, [], b"")
             return
-        if self.path != PREFIX and not self.path.startswith(PREFIX + "/") and not self.path.startswith(PREFIX + "?"):
+        if (
+            self.path != PREFIX
+            and not self.path.startswith(PREFIX + "/")
+            and not self.path.startswith(PREFIX + "?")
+        ):
             self._reply(404, [("Content-Type", "text/plain")], b"not found")
             return
-        rest = self.path[len(PREFIX):]
+        rest = self.path[len(PREFIX) :]
         rest = rest if rest.startswith("/") else "/" + rest
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
@@ -133,7 +146,11 @@ class Handler(BaseHTTPRequestHandler):
             conn.request(self.command, rest, body=body, headers=headers)
             answer = conn.getresponse()
             data = answer.read()
-            self._reply(answer.status, [(k, v) for k, v in answer.getheaders() if k.lower() not in HOP], data)
+            self._reply(
+                answer.status,
+                [(k, v) for k, v in answer.getheaders() if k.lower() not in HOP],
+                data,
+            )
         except OSError as err:
             self._reply(502, [("Content-Type", "text/plain")], f"app unreachable: {err}".encode())
         finally:

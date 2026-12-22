@@ -12,19 +12,22 @@ import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
-import unittest
-from pathlib import Path
 from types import ModuleType
+import unittest
 from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 # The checkout's tools when there is one (coverage), else the image's
-BIN = next(p for p in (TESTS.parent / "crash_guard/rootfs/usr/local/bin", Path("/usr/local/bin"))
-           if (p / "cg-lock.py").is_file())
+BIN = next(
+    p
+    for p in (TESTS.parent / "crash_guard/rootfs/usr/local/bin", Path("/usr/local/bin"))
+    if (p / "cg-lock.py").is_file()
+)
 
 
 def load(name: str) -> ModuleType:
@@ -51,9 +54,12 @@ class Temp(unittest.TestCase):
 def run_main(module: ModuleType, *args: str, stdin: bytes = b"") -> tuple[object, str, str]:
     """Runs a tool's main() as its command line would: (result, stdout, stderr)."""
     out, err = io.StringIO(), io.StringIO()
-    with mock.patch.object(sys, "argv", [module.__name__, *args]), \
-            mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin))), \
-            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with (
+        mock.patch.object(sys, "argv", [module.__name__, *args]),
+        mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin))),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(err),
+    ):
         result = module.main()
     return result, out.getvalue(), err.getvalue()
 
@@ -84,16 +90,18 @@ class Copy(Temp):
         (self.src / "linkdir").symlink_to(self.src / "dir")
         os.mkfifo(self.src / "fifo")
         os.link(self.file, self.src / "hard.txt")
-        for args in ((str(self.src / "link.txt"),),                 # a symlink as the file
-                     (str(self.src / "linkdir" / "plain.txt"),),    # a symlinked folder on the way
-                     (f"{self.src}/dir/../dir/plain.txt",),         # ..
-                     ("dir/plain.txt",),                            # not absolute
-                     ("/",),                                        # no file at all
-                     (str(self.src / "missing"),),
-                     (str(self.src / "dir"),),                      # a folder
-                     (str(self.src / "fifo"),),                     # a FIFO, without blocking
-                     ("--single-link", str(self.file)),             # a file with a second name
-                     ("--max", "3", str(self.file))):               # larger than --max
+        for args in (
+            (str(self.src / "link.txt"),),  # a symlink as the file
+            (str(self.src / "linkdir" / "plain.txt"),),  # a symlinked folder on the way
+            (f"{self.src}/dir/../dir/plain.txt",),  # ..
+            ("dir/plain.txt",),  # not absolute
+            ("/",),  # no file at all
+            (str(self.src / "missing"),),
+            (str(self.src / "dir"),),  # a folder
+            (str(self.src / "fifo"),),  # a FIFO, without blocking
+            ("--single-link", str(self.file)),  # a file with a second name
+            ("--max", "3", str(self.file)),
+        ):  # larger than --max
             self.assertEqual(self.copy(*args, str(self.out / "x")), (1, ""), args)
             self.assertFalse((self.out / "x").exists(), args)
         # A wrong call: argparse says why, nothing is copied
@@ -111,7 +119,9 @@ class Copy(Temp):
     def test_max_and_tail(self) -> None:
         log = self.src / "long.log"
         log.write_text("".join(f"{i}\n" for i in range(1, 1001)))
-        self.assertEqual(self.copy("--max", str(log.stat().st_size), str(log), str(self.out / "max")), (0, ""))
+        self.assertEqual(
+            self.copy("--max", str(log.stat().st_size), str(log), str(self.out / "max")), (0, "")
+        )
         self.assertEqual((self.out / "max").read_bytes(), log.read_bytes())
         self.assertEqual(self.copy("--tail", "13", str(log), str(self.out / "tail")), (0, ""))
         self.assertEqual((self.out / "tail").read_text(), "998\n999\n1000\n")
@@ -126,12 +136,18 @@ class DirectHash(Temp):
         return out.splitlines()
 
     def test_like_sha256sum(self) -> None:
-        files = {"empty": b"", "small": b"x" * 5000, "chunk": b"c" * direct.CHUNK,
-                 "more": os.urandom(direct.CHUNK + 4097)}
+        files = {
+            "empty": b"",
+            "small": b"x" * 5000,
+            "chunk": b"c" * direct.CHUNK,
+            "more": os.urandom(direct.CHUNK + 4097),
+        }
         for name, content in files.items():
             (self.root / name).write_bytes(content)
         got = self.hashes(*(str(self.root / n) for n in files))
-        self.assertEqual(got, [f"{hashlib.sha256(c).hexdigest()}  {self.root / n}" for n, c in files.items()])
+        self.assertEqual(
+            got, [f"{hashlib.sha256(c).hexdigest()}  {self.root / n}" for n, c in files.items()]
+        )
 
     def test_only_regular_files_on_plain_paths(self) -> None:
         (self.root / "dir").mkdir()
@@ -139,11 +155,22 @@ class DirectHash(Temp):
         (self.root / "link").symlink_to(self.root / "dir" / "a")
         (self.root / "linkdir").symlink_to(self.root / "dir")
         os.mkfifo(self.root / "fifo")
-        self.assertEqual(self.hashes(str(self.root / "link"), str(self.root / "linkdir" / "a"),
-                                     str(self.root / "dir"), str(self.root / "fifo"), str(self.root / "missing"),
-                                     "/dev/null",
-                                     f"{self.root}/dir/../dir/a", "dir/a", "/", "", str(self.root / "dir" / "a")),
-                         [f"{hashlib.sha256(b'a').hexdigest()}  {self.root / 'dir' / 'a'}"])
+        self.assertEqual(
+            self.hashes(
+                str(self.root / "link"),
+                str(self.root / "linkdir" / "a"),
+                str(self.root / "dir"),
+                str(self.root / "fifo"),
+                str(self.root / "missing"),
+                "/dev/null",
+                f"{self.root}/dir/../dir/a",
+                "dir/a",
+                "/",
+                "",
+                str(self.root / "dir" / "a"),
+            ),
+            [f"{hashlib.sha256(b'a').hexdigest()}  {self.root / 'dir' / 'a'}"],
+        )
 
 
 class Lock(Temp):
@@ -166,14 +193,27 @@ class Lock(Temp):
         # that keeps the source as the overlay, or fails like dtc on a bad source
         bin_dir.mkdir()
         dtc = bin_dir / "dtc"
-        dtc.write_text('#!/bin/sh\n[ -e "$CG_DTC_FAILS" ] && { echo "dtc: syntax error" >&2; exit 1; }\n'
-                       'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$1" "$out"\n')
+        dtc.write_text(
+            '#!/bin/sh\n[ -e "$CG_DTC_FAILS" ] && { echo "dtc: syntax error" >&2; exit 1; }\n'
+            'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$1" "$out"\n'
+        )
         dtc.chmod(0o755)
         self.dtc_fails = self.root / "dtc_fails"
-        env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CG_DTC_FAILS": str(self.dtc_fails)}
-        for patch in (mock.patch.dict(os.environ, env),
-                      mock.patch.multiple(lock, BOOT=str(self.boot), CONFIG=str(self.config), DT=str(dt),
-                                          DT_RESERVED=str(dt / "reserved-memory"), WORK=str(work))):
+        env = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "CG_DTC_FAILS": str(self.dtc_fails),
+        }
+        for patch in (
+            mock.patch.dict(os.environ, env),
+            mock.patch.multiple(
+                lock,
+                BOOT=str(self.boot),
+                CONFIG=str(self.config),
+                DT=str(dt),
+                DT_RESERVED=str(dt / "reserved-memory"),
+                WORK=str(work),
+            ),
+        ):
             patch.start()
             self.addCleanup(patch.stop)
         self.dt = dt
@@ -194,19 +234,39 @@ class Lock(Temp):
         self.assertIn('target-path = "/reserved-memory";', source)
         self.assertIn("2048 KiB each", source)
         # Two address cells, one size cell; each block its node with no-map
-        self.assertIn("badram@1cc400000 {\n\t\t\t\treg = <0x1 0xcc400000 0x200000>;\n\t\t\t\tno-map;", source)
+        self.assertIn(
+            "badram@1cc400000 {\n\t\t\t\treg = <0x1 0xcc400000 0x200000>;\n\t\t\t\tno-map;", source
+        )
 
     def test_check_before_install_writes_nothing(self) -> None:
         st = self.lock("check", "badram-1cc447", "200000", "1cc400000")
-        self.assertEqual(st, {"active": False, "config": False, "slot": "slot-A", "slot_overlay": False,
-                              "other_overlay": False, "changed": False, "ready": False})
+        self.assertEqual(
+            st,
+            {
+                "active": False,
+                "config": False,
+                "slot": "slot-A",
+                "slot_overlay": False,
+                "other_overlay": False,
+                "changed": False,
+                "ready": False,
+            },
+        )
         self.assertEqual(self.config.read_text(), self.original)
 
     def test_install_once_into_both_slots(self) -> None:
         st = self.lock("install", "badram-1cc447", "200000", "1cc400000")
-        self.assertEqual([st[k] for k in ("changed", "config", "slot_overlay", "other_overlay", "ready", "active")],
-                         [True, True, True, True, True, False])
-        self.assertEqual(self.config.read_text(), self.original + f"[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447\n")
+        self.assertEqual(
+            [
+                st[k]
+                for k in ("changed", "config", "slot_overlay", "other_overlay", "ready", "active")
+            ],
+            [True, True, True, True, True, False],
+        )
+        self.assertEqual(
+            self.config.read_text(),
+            self.original + f"[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447\n",
+        )
         self.assertEqual(self.overlays("slot-B"), ["badram-1cc447.dtbo"])
         installed = self.config.read_text()
         self.assertFalse(self.lock("install", "badram-1cc447", "200000", "1cc400000")["changed"])
@@ -219,9 +279,14 @@ class Lock(Temp):
         (self.boot / "slot-A" / "overlays" / "badram-custom.dtbo").unlink()
         (self.boot / "slot-A" / "overlays").rmdir()
         st = self.lock("install", "badram-1cc447", "200000", "1cc400000")
-        self.assertEqual([st[k] for k in ("slot", "slot_overlay", "other_overlay", "ready")],
-                         ["slot-B", True, False, True])
-        self.assertEqual(self.config.read_text(), f"os_prefix=slot-B\n[all]\n[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447\n")
+        self.assertEqual(
+            [st[k] for k in ("slot", "slot_overlay", "other_overlay", "ready")],
+            ["slot-B", True, False, True],
+        )
+        self.assertEqual(
+            self.config.read_text(),
+            f"os_prefix=slot-B\n[all]\n[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447\n",
+        )
         self.config.write_text("[all]\n")
         st = self.lock("check", "badram-1cc447", "200000", "1cc400000")
         self.assertEqual((st["slot"], st["slot_overlay"], st["other_overlay"]), ("", False, None))
@@ -230,20 +295,29 @@ class Lock(Temp):
         self.lock("install", "badram-1cc447", "200000", "1cc400000")
         st = self.lock("install", "badram-1cc447-2000", "200000", "2000000", "1cc400000")
         self.assertEqual(self.overlays(), ["badram-1cc447-2000.dtbo", "badram-custom.dtbo"])
-        self.assertEqual(self.config.read_text(), self.original + f"[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447-2000\n")
+        self.assertEqual(
+            self.config.read_text(),
+            self.original + f"[all]\n{lock.MARKER}\ndtoverlay=badram-1cc447-2000\n",
+        )
         self.assertEqual((st["changed"], st["ready"]), (True, True))
         self.assertEqual(list(self.boot.glob("*crash-guard*")), [], "no temporary file left")
         # The blocks in address order
-        source = Path(self.lock("render", "badram-1cc447-2000", "200000", "2000000", "1cc400000")["path"]).read_text()
+        source = Path(
+            self.lock("render", "badram-1cc447-2000", "200000", "2000000", "1cc400000")["path"]
+        ).read_text()
         self.assertLess(source.index("badram@2000000"), source.index("badram@1cc400000"))
 
     def test_a_lock_of_an_older_version_under_its_marker(self) -> None:
         old = "# Crash Guard: defekte RAM-Bereiche sperren (nicht entfernen)"
         # Written like the marker of today, with its own [all] before it
-        self.config.write_text(self.original + f"[all]\n{old}\ndtoverlay=badram-1cc447\nhdmi_safe=1\n")
+        self.config.write_text(
+            self.original + f"[all]\n{old}\ndtoverlay=badram-1cc447\nhdmi_safe=1\n"
+        )
         self.lock("install", "badram-1cc447-2000", "200000", "1cc400000", "2000000")
-        self.assertEqual(self.config.read_text(),
-                         self.original + f"[all]\n{old}\ndtoverlay=badram-1cc447-2000\nhdmi_safe=1\n")
+        self.assertEqual(
+            self.config.read_text(),
+            self.original + f"[all]\n{old}\ndtoverlay=badram-1cc447-2000\nhdmi_safe=1\n",
+        )
         self.assertEqual(self.lock("remove"), {"changed": True, "active": False, "config": False})
         self.assertEqual(self.config.read_text(), self.original + "hdmi_safe=1\n")
 
@@ -261,17 +335,29 @@ class Lock(Temp):
         self.assertEqual(self.lock("remove"), {"changed": False, "active": False, "config": False})
 
     def test_errors_as_json(self) -> None:
-        self.assertTrue(self.lock("install", "vc4-kms-v3d", "200000", "1cc400000")["error"].startswith("invalid lock"))
-        self.assertTrue(self.lock("install", "badram-1cc447", "200000")["error"].startswith("invalid lock"))
+        self.assertTrue(
+            self.lock("install", "vc4-kms-v3d", "200000", "1cc400000")["error"].startswith(
+                "invalid lock"
+            )
+        )
+        self.assertTrue(
+            self.lock("install", "badram-1cc447", "200000")["error"].startswith("invalid lock")
+        )
         self.dtc_fails.touch()
         self.assertIn("dtc", self.lock("install", "badram-1cc447", "200000", "1cc400000")["error"])
         self.dtc_fails.unlink()
         self.config.unlink()
-        self.assertIn("config.txt", self.lock("check", "badram-1cc447", "200000", "1cc400000")["error"])
+        self.assertIn(
+            "config.txt", self.lock("check", "badram-1cc447", "200000", "1cc400000")["error"]
+        )
         self.assertIn("config.txt", self.lock("remove")["error"])
-        self.assertEqual(self.overlays(), ["badram-custom.dtbo"], "nothing removed without config.txt")
+        self.assertEqual(
+            self.overlays(), ["badram-custom.dtbo"], "nothing removed without config.txt"
+        )
         (self.dt / "compatible").unlink()
-        self.assertIn("compatible", self.lock("render", "badram-1cc447", "200000", "1cc400000")["error"])
+        self.assertIn(
+            "compatible", self.lock("render", "badram-1cc447", "200000", "1cc400000")["error"]
+        )
 
 
 class Pages(Temp):
@@ -312,9 +398,15 @@ class Pages(Temp):
         fd = pfn.open_layer_file(a)
         self.assertIsNotNone(fd)
         os.close(fd)
-        for path in (str(outside), f"{self.layer}/../../../outside.so", str(self.layer / "usr" / "link.so"),
-                     str(self.layer / "via" / "a.so"), str(self.layer / "usr"), str(self.layer / "usr" / "fifo.so"),
-                     str(self.layer / "usr" / "missing.so")):
+        for path in (
+            str(outside),
+            f"{self.layer}/../../../outside.so",
+            str(self.layer / "usr" / "link.so"),
+            str(self.layer / "via" / "a.so"),
+            str(self.layer / "usr"),
+            str(self.layer / "usr" / "fifo.so"),
+            str(self.layer / "usr" / "missing.so"),
+        ):
             self.assertIsNone(pfn.open_layer_file(path), path)
 
     def test_reads_the_drive_through_the_open_file(self) -> None:
@@ -337,7 +429,10 @@ class Pages(Temp):
     def test_nothing_differs(self) -> None:
         a = self.file("a.so", os.urandom(2 * pfn.PAGE))
         empty = self.file("empty.so", b"")
-        self.assertEqual(self.run_pfn(f"{a} 1 2", "", f"{empty} 1 2", "/etc/hostname 1 2"), ("pages=0 skipped=0", []))
+        self.assertEqual(
+            self.run_pfn(f"{a} 1 2", "", f"{empty} 1 2", "/etc/hostname 1 2"),
+            ("pages=0 skipped=0", []),
+        )
 
     def test_a_differing_page_is_logged(self) -> None:
         cached = os.urandom(2 * pfn.PAGE + 10)
@@ -349,9 +444,12 @@ class Pages(Temp):
         self.assertEqual(out, "pages=1 skipped=0")
         self.assertEqual(len(log), 1)
         # Without CAP_SYS_ADMIN the kernel hides the frame (pfn=unknown); the image runs the test as root
-        self.assertRegex(log[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4} check "
-                                 r"(pfn=0x[0-9a-f]+ phys=0x[0-9a-f]+000|pfn=unknown phys=unknown) "
-                                 rf"bits=2 variants=1/5 page=1 {a}$")
+        self.assertRegex(
+            log[0],
+            r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4} check "
+            r"(pfn=0x[0-9a-f]+ phys=0x[0-9a-f]+000|pfn=unknown phys=unknown) "
+            rf"bits=2 variants=1/5 page=1 {a}$",
+        )
 
     def test_an_unreadable_file_is_skipped(self) -> None:
         a, b = self.file("a.so", b"a" * 10), self.file("b.so", b"b" * 10)
@@ -380,8 +478,14 @@ class Commands(unittest.TestCase):
     def test_each_tool_runs_as_a_command(self) -> None:
         # The guard service starts them with python3 and their path; a broken import shows only here
         for tool, args in (("cg-copy", ["--bad"]), ("cg-lock", ["remove"])):
-            run = subprocess.run([sys.executable, str(BIN / f"{tool}.py"), *args], capture_output=True, text=True,
-                                 env={**os.environ, "CG_BOOT": "/nonexistent"}, check=False, timeout=30)
+            run = subprocess.run(
+                [sys.executable, str(BIN / f"{tool}.py"), *args],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CG_BOOT": "/nonexistent"},
+                check=False,
+                timeout=30,
+            )
             self.assertNotIn("Traceback", run.stderr, tool)
 
 

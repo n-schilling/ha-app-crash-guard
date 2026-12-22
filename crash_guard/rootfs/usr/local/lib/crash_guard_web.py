@@ -30,11 +30,14 @@ config.yaml when the image is built).
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 import hashlib
 import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import signal
 import socketserver
@@ -42,14 +45,11 @@ import stat
 import sys
 import threading
 import time
-from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlencode
 
 LOGGER = logging.getLogger("crash_guard_web")
 
-PORT = 8099              # the Supervisor's default ingress port
+PORT = 8099  # the Supervisor's default ingress port
 # The Supervisor's ingress proxy; nothing else may talk to the page
 INGRESS_PEER = "172.30.32.2"
 DATA = Path("/data/crash_guard")
@@ -62,14 +62,14 @@ REQUESTS = "web"
 REQUEST = "check.request"
 RUNNING = "check.running"
 REQUESTED = "check.requested"
-MANUAL_GAP = 600         # seconds between two requested checks
+MANUAL_GAP = 600  # seconds between two requested checks
 CASE_NAME = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z]+$")
 # Files of a case the page shows; nothing else is ever opened from a URL
 EVIDENCE = ("container.log", "home-assistant.log.fault", "kernel.txt", "coredumps.txt")
 LISTS = ("cache.mismatch", "fresh.mismatch", "ref-inconsistent.txt")
 SAVED = ("cache_files", "fresh_files")
-FILE_MAX = 200 * 1024    # bytes of a file shown, its end
-LIST_MAX = 500           # lines of a mismatch list shown
+FILE_MAX = 200 * 1024  # bytes of a file shown, its end
+LIST_MAX = 500  # lines of a mismatch list shown
 EVENTS_SHOWN = 100
 CHECKS_SHOWN = 20
 LAYER = re.compile(r"^/mnt/data/docker/overlay2/[0-9a-f]{64}(-init)?/diff")
@@ -78,78 +78,210 @@ SAVED_LAYER = re.compile(r"^[0-9a-f]{64}(-init)?_diff_")
 
 TEXT = {
     "en": {
-        "title": "Crash Guard", "menu": "Menu", "settings": "Settings", "refresh": "Refresh", "as_of": "As of {}",
-        "back": "Back", "status": "Status", "loading": "The guard service has not reported yet.",
-        "lock": "Memory lock", "lock_on": "In effect: {}", "lock_ready": "Prepared, takes effect after a host reboot: {}",
-        "lock_off": "Not in place: {}", "lock_error": "Check failed: {}", "outside": "Defective page outside the lock: {}",
+        "title": "Crash Guard",
+        "menu": "Menu",
+        "settings": "Settings",
+        "refresh": "Refresh",
+        "as_of": "As of {}",
+        "back": "Back",
+        "status": "Status",
+        "loading": "The guard service has not reported yet.",
+        "lock": "Memory lock",
+        "lock_on": "In effect: {}",
+        "lock_ready": "Prepared, takes effect after a host reboot: {}",
+        "lock_off": "Not in place: {}",
+        "lock_error": "Check failed: {}",
+        "outside": "Defective page outside the lock: {}",
         "no_pages": "No defective pages configured, no memory lock.",
-        "cache": "Page cache", "cache_ok": "No corrupted files at the last check", "cache_bad": "{} corrupted file(s) at the last check",
-        "cache_none": "No check yet", "cache_failed": "The last check failed", "checked": "Last check", "next_checks": "Check times", "drop": "Drop the cache at the check",
-        "crashes": "Crashes", "crashes_ok": "No crash within {}", "crashes_bad": "Home Assistant {}, programs {} within {}",
-        "since_boot": "Program crashes since the host booted", "window": "Window",
-        "ha_crashes": "Home Assistant", "program_crashes": "Programs on the host", "process": "Process", "signal": "Signal",
-        "time": "Time", "message": "Message", "no_crashes": "No crash within the window.",
+        "cache": "Page cache",
+        "cache_ok": "No corrupted files at the last check",
+        "cache_bad": "{} corrupted file(s) at the last check",
+        "cache_none": "No check yet",
+        "cache_failed": "The last check failed",
+        "checked": "Last check",
+        "next_checks": "Check times",
+        "drop": "Drop the cache at the check",
+        "crashes": "Crashes",
+        "crashes_ok": "No crash within {}",
+        "crashes_bad": "Home Assistant {}, programs {} within {}",
+        "since_boot": "Program crashes since the host booted",
+        "window": "Window",
+        "ha_crashes": "Home Assistant",
+        "program_crashes": "Programs on the host",
+        "process": "Process",
+        "signal": "Signal",
+        "time": "Time",
+        "message": "Message",
+        "no_crashes": "No crash within the window.",
         "newest": "The newest {} of {}",
-    "boot_slot": "Boot slot", "overlay_slot": "Overlay in the boot slot",
-        "overlay_other": "Overlay in the other slot", "config_line": "Line in config.txt", "managed": "Managed by the app",
-        "lock_checked": "Checked", "yes": "yes", "no": "no",
-        "pages": "Defective pages", "pfn": "Page", "occasion": "Found at", "bits": "Bits", "file": "File",
-        "no_bad": "No defective page found yet.", "configured": "In bad_pages",
-        "cases": "Cases", "case_title": "Case {}", "kind": "Kind", "no_cases": "No case yet.", "kept": "The newest {} cases are kept.",
-        "kinds": {"check": "Cache check", "drop": "Cache drop", "crash": "Home Assistant crash", "ref": "Reference built"},
-        "case_unknown": "This case does not exist (any more).", "exit": "Exit code", "error": "Error",
-        "started": "Started", "finished": "Finished", "oom": "Out of memory",
-        "mismatches": "Files that differed", "where": "Read", "expected": "Expected", "actual": "Read as",
-        "in_cache": "from the cache", "fresh": "freshly", "inconsistent": "read inconsistently, excluded",
-        "no_mismatch": "No file differed.", "saved": "Saved copies", "size": "Size",
-        "evidence": "Evidence", "evidence_info": "Logs can hold secrets, as Home Assistant's own log can. They load when opened.",
-        "no_evidence": "No logs in this case.", "load_failed": "Could not load the file.", "more_lines": "{} more lines not shown",
-        "events": "Event log", "no_events": "No events yet.", "checks": "Cache checks", "cache_count": "In the cache",
-        "fresh_count": "Freshly read", "unknown": "–",
-        "days": "d", "hours": "h", "minutes": "min",
-        "check_now": "Check now", "check_queued": "Check requested, starts in the next round of the app (crash check interval)",
-        "check_running": "Check running", "check_again": "Possible again at {}",
+        "boot_slot": "Boot slot",
+        "overlay_slot": "Overlay in the boot slot",
+        "overlay_other": "Overlay in the other slot",
+        "config_line": "Line in config.txt",
+        "managed": "Managed by the app",
+        "lock_checked": "Checked",
+        "yes": "yes",
+        "no": "no",
+        "pages": "Defective pages",
+        "pfn": "Page",
+        "occasion": "Found at",
+        "bits": "Bits",
+        "file": "File",
+        "no_bad": "No defective page found yet.",
+        "configured": "In bad_pages",
+        "cases": "Cases",
+        "case_title": "Case {}",
+        "kind": "Kind",
+        "no_cases": "No case yet.",
+        "kept": "The newest {} cases are kept.",
+        "kinds": {
+            "check": "Cache check",
+            "drop": "Cache drop",
+            "crash": "Home Assistant crash",
+            "ref": "Reference built",
+        },
+        "case_unknown": "This case does not exist (any more).",
+        "exit": "Exit code",
+        "error": "Error",
+        "started": "Started",
+        "finished": "Finished",
+        "oom": "Out of memory",
+        "mismatches": "Files that differed",
+        "where": "Read",
+        "expected": "Expected",
+        "actual": "Read as",
+        "in_cache": "from the cache",
+        "fresh": "freshly",
+        "inconsistent": "read inconsistently, excluded",
+        "no_mismatch": "No file differed.",
+        "saved": "Saved copies",
+        "size": "Size",
+        "evidence": "Evidence",
+        "evidence_info": "Logs can hold secrets, as Home Assistant's own log can. They load when opened.",
+        "no_evidence": "No logs in this case.",
+        "load_failed": "Could not load the file.",
+        "more_lines": "{} more lines not shown",
+        "events": "Event log",
+        "no_events": "No events yet.",
+        "checks": "Cache checks",
+        "cache_count": "In the cache",
+        "fresh_count": "Freshly read",
+        "unknown": "–",
+        "days": "d",
+        "hours": "h",
+        "minutes": "min",
+        "check_now": "Check now",
+        "check_queued": "Check requested, starts in the next round of the app (crash check interval)",
+        "check_running": "Check running",
+        "check_again": "Possible again at {}",
         "check_failed": "The check could not be requested.",
-        "overview": "Overview", "log": "Log", "newest_cases": "Newest cases", "all_cases": "All cases",
+        "overview": "Overview",
+        "log": "Log",
+        "newest_cases": "Newest cases",
+        "all_cases": "All cases",
     },
     "de": {
-        "title": "Crash Guard", "menu": "Menü", "settings": "Einstellungen", "refresh": "Aktualisieren", "as_of": "Stand {}",
-        "back": "Zurück", "status": "Status", "loading": "Der Guard-Dienst hat sich noch nicht gemeldet.",
-        "lock": "Speichersperre", "lock_on": "Greift: {}", "lock_ready": "Vorbereitet, greift nach einem Host-Neustart: {}",
-        "lock_off": "Nicht eingerichtet: {}", "lock_error": "Prüfung fehlgeschlagen: {}",
-        "outside": "Defekte Seite außerhalb der Sperre: {}", "no_pages": "Keine defekten Seiten eingetragen, keine Speichersperre.",
-        "cache": "Page Cache", "cache_ok": "Keine verfälschten Dateien bei der letzten Prüfung",
-        "cache_bad": "{} verfälschte Datei(en) bei der letzten Prüfung", "cache_none": "Noch keine Prüfung",
+        "title": "Crash Guard",
+        "menu": "Menü",
+        "settings": "Einstellungen",
+        "refresh": "Aktualisieren",
+        "as_of": "Stand {}",
+        "back": "Zurück",
+        "status": "Status",
+        "loading": "Der Guard-Dienst hat sich noch nicht gemeldet.",
+        "lock": "Speichersperre",
+        "lock_on": "Greift: {}",
+        "lock_ready": "Vorbereitet, greift nach einem Host-Neustart: {}",
+        "lock_off": "Nicht eingerichtet: {}",
+        "lock_error": "Prüfung fehlgeschlagen: {}",
+        "outside": "Defekte Seite außerhalb der Sperre: {}",
+        "no_pages": "Keine defekten Seiten eingetragen, keine Speichersperre.",
+        "cache": "Page Cache",
+        "cache_ok": "Keine verfälschten Dateien bei der letzten Prüfung",
+        "cache_bad": "{} verfälschte Datei(en) bei der letzten Prüfung",
+        "cache_none": "Noch keine Prüfung",
         "cache_failed": "Die letzte Prüfung ist fehlgeschlagen",
-        "checked": "Letzte Prüfung", "next_checks": "Prüfzeiten", "drop": "Cache bei der Prüfung leeren",
-        "crashes": "Abstürze", "crashes_ok": "Kein Absturz in {}", "crashes_bad": "Home Assistant {}, Programme {} in {}",
-        "since_boot": "Programmabstürze seit dem Host-Start", "window": "Fenster",
-        "ha_crashes": "Home Assistant", "program_crashes": "Programme auf dem Host", "process": "Prozess", "signal": "Signal",
-        "time": "Zeit", "message": "Meldung", "no_crashes": "Kein Absturz im Fenster.",
+        "checked": "Letzte Prüfung",
+        "next_checks": "Prüfzeiten",
+        "drop": "Cache bei der Prüfung leeren",
+        "crashes": "Abstürze",
+        "crashes_ok": "Kein Absturz in {}",
+        "crashes_bad": "Home Assistant {}, Programme {} in {}",
+        "since_boot": "Programmabstürze seit dem Host-Start",
+        "window": "Fenster",
+        "ha_crashes": "Home Assistant",
+        "program_crashes": "Programme auf dem Host",
+        "process": "Prozess",
+        "signal": "Signal",
+        "time": "Zeit",
+        "message": "Meldung",
+        "no_crashes": "Kein Absturz im Fenster.",
         "newest": "Die neuesten {} von {}",
-"boot_slot": "Boot-Slot", "overlay_slot": "Overlay im Boot-Slot",
-        "overlay_other": "Overlay im anderen Slot", "config_line": "Zeile in config.txt", "managed": "Von der App verwaltet",
-        "lock_checked": "Geprüft", "yes": "ja", "no": "nein",
-        "pages": "Defekte Seiten", "pfn": "Seite", "occasion": "Gefunden bei", "bits": "Bits", "file": "Datei",
-        "no_bad": "Noch keine defekte Seite gefunden.", "configured": "In bad_pages",
-        "cases": "Fälle", "case_title": "Fall {}", "kind": "Art", "no_cases": "Noch kein Fall.", "kept": "Die neuesten {} Fälle bleiben erhalten.",
-        "kinds": {"check": "Cache-Prüfung", "drop": "Cache geleert", "crash": "Absturz von Home Assistant",
-                  "ref": "Referenz gebaut"},
-        "case_unknown": "Diesen Fall gibt es (nicht mehr).", "exit": "Exit-Code", "error": "Fehler",
-        "started": "Gestartet", "finished": "Beendet", "oom": "Speicher voll",
-        "mismatches": "Abweichende Dateien", "where": "Gelesen", "expected": "Erwartet", "actual": "Gelesen als",
-        "in_cache": "aus dem Cache", "fresh": "frisch", "inconsistent": "uneinheitlich gelesen, ausgeschlossen",
-        "no_mismatch": "Keine Datei wich ab.", "saved": "Gesicherte Kopien", "size": "Größe",
-        "evidence": "Belege", "evidence_info": "Logs können Geheimnisse enthalten, wie das Protokoll von Home Assistant. Sie werden erst beim Öffnen geladen.",
-        "no_evidence": "Keine Logs in diesem Fall.", "load_failed": "Datei konnte nicht geladen werden.",
+        "boot_slot": "Boot-Slot",
+        "overlay_slot": "Overlay im Boot-Slot",
+        "overlay_other": "Overlay im anderen Slot",
+        "config_line": "Zeile in config.txt",
+        "managed": "Von der App verwaltet",
+        "lock_checked": "Geprüft",
+        "yes": "ja",
+        "no": "nein",
+        "pages": "Defekte Seiten",
+        "pfn": "Seite",
+        "occasion": "Gefunden bei",
+        "bits": "Bits",
+        "file": "Datei",
+        "no_bad": "Noch keine defekte Seite gefunden.",
+        "configured": "In bad_pages",
+        "cases": "Fälle",
+        "case_title": "Fall {}",
+        "kind": "Art",
+        "no_cases": "Noch kein Fall.",
+        "kept": "Die neuesten {} Fälle bleiben erhalten.",
+        "kinds": {
+            "check": "Cache-Prüfung",
+            "drop": "Cache geleert",
+            "crash": "Absturz von Home Assistant",
+            "ref": "Referenz gebaut",
+        },
+        "case_unknown": "Diesen Fall gibt es (nicht mehr).",
+        "exit": "Exit-Code",
+        "error": "Fehler",
+        "started": "Gestartet",
+        "finished": "Beendet",
+        "oom": "Speicher voll",
+        "mismatches": "Abweichende Dateien",
+        "where": "Gelesen",
+        "expected": "Erwartet",
+        "actual": "Gelesen als",
+        "in_cache": "aus dem Cache",
+        "fresh": "frisch",
+        "inconsistent": "uneinheitlich gelesen, ausgeschlossen",
+        "no_mismatch": "Keine Datei wich ab.",
+        "saved": "Gesicherte Kopien",
+        "size": "Größe",
+        "evidence": "Belege",
+        "evidence_info": "Logs können Geheimnisse enthalten, wie das Protokoll von Home Assistant. Sie werden erst beim Öffnen geladen.",
+        "no_evidence": "Keine Logs in diesem Fall.",
+        "load_failed": "Datei konnte nicht geladen werden.",
         "more_lines": "{} weitere Zeilen nicht angezeigt",
-        "events": "Ereignisprotokoll", "no_events": "Noch keine Ereignisse.", "checks": "Cache-Prüfungen",
-        "cache_count": "Im Cache", "fresh_count": "Frisch gelesen", "unknown": "–",
-        "days": "d", "hours": "h", "minutes": "min",
-        "check_now": "Jetzt prüfen", "check_queued": "Prüfung angefordert, startet in der nächsten Runde der App (Absturz-Prüfintervall)",
-        "check_running": "Prüfung läuft", "check_again": "Wieder möglich um {}",
+        "events": "Ereignisprotokoll",
+        "no_events": "Noch keine Ereignisse.",
+        "checks": "Cache-Prüfungen",
+        "cache_count": "Im Cache",
+        "fresh_count": "Frisch gelesen",
+        "unknown": "–",
+        "days": "d",
+        "hours": "h",
+        "minutes": "min",
+        "check_now": "Jetzt prüfen",
+        "check_queued": "Prüfung angefordert, startet in der nächsten Runde der App (Absturz-Prüfintervall)",
+        "check_running": "Prüfung läuft",
+        "check_again": "Wieder möglich um {}",
         "check_failed": "Die Prüfung konnte nicht angefordert werden.",
-        "overview": "Übersicht", "log": "Protokoll", "newest_cases": "Neueste Fälle", "all_cases": "Alle Fälle",
+        "overview": "Übersicht",
+        "log": "Protokoll",
+        "newest_cases": "Neueste Fälle",
+        "all_cases": "Alle Fälle",
     },
 }
 
@@ -172,7 +304,9 @@ ICONS = {
 
 
 def icon(name: str, cls: str = "") -> str:
-    return f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[name]}"/></svg>'
+    return (
+        f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[name]}"/></svg>'
+    )
 
 
 # Home Assistant's look, shared by the ingress pages of all these apps: read
@@ -209,6 +343,7 @@ def shared_script() -> str:
         except OSError:
             LOGGER.warning("Script %s missing", file)
     return shared
+
 
 # The app's store icon, copied into the image next to the stylesheet and
 # served as icon.png. With its views as tabs the header shows no icon (as
@@ -252,12 +387,31 @@ details pre { margin: 0; padding: 8px 16px 16px; max-height: 480px; overflow: au
 
 # Takes Home Assistant's theme from the page around the ingress frame (same
 # origin) and follows it; loads an evidence file when it is opened
-THEME_VARS = ("primary-background-color", "secondary-background-color", "card-background-color",
-              "primary-text-color", "secondary-text-color", "disabled-text-color", "divider-color",
-              "primary-color", "text-primary-color", "success-color", "warning-color", "error-color",
-              "info-color", "sidebar-background-color", "sidebar-text-color", "sidebar-icon-color",
-              "app-header-border-bottom", "ha-card-border-radius", "ha-card-border-width",
-              "ha-card-border-color", "ha-card-box-shadow", "ha-font-family-body", "header-height")
+THEME_VARS = (
+    "primary-background-color",
+    "secondary-background-color",
+    "card-background-color",
+    "primary-text-color",
+    "secondary-text-color",
+    "disabled-text-color",
+    "divider-color",
+    "primary-color",
+    "text-primary-color",
+    "success-color",
+    "warning-color",
+    "error-color",
+    "info-color",
+    "sidebar-background-color",
+    "sidebar-text-color",
+    "sidebar-icon-color",
+    "app-header-border-bottom",
+    "ha-card-border-radius",
+    "ha-card-border-width",
+    "ha-card-border-color",
+    "ha-card-box-shadow",
+    "ha-font-family-body",
+    "header-height",
+)
 SCRIPT = """(() => {
   try {
     const outer = window.parent.document.documentElement;
@@ -311,7 +465,7 @@ SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode()).diges
 # Nothing but this page and its own requests; no frame of another site
 SECURITY_HEADERS = {
     "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; script-src '{SCRIPT_HASH}'; "
-                               "img-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+    "img-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
@@ -426,12 +580,17 @@ def request_check(data: Path, now: float) -> int:
 def check_row(f: Format, data: Path, now: float) -> str:
     t = f.t
     state, again = check_state(data, now)
-    note = {"running": t["check_running"], "queued": t["check_queued"],
-            "wait": t["check_again"].format(time.strftime("%H:%M", time.localtime(again)))}.get(state, "")
+    note = {
+        "running": t["check_running"],
+        "queued": t["check_queued"],
+        "wait": t["check_again"].format(time.strftime("%H:%M", time.localtime(again))),
+    }.get(state, "")
     note = f'<span class="sub">{esc(note)}</span>' if note else ""
     disabled = "" if state == "ready" else " disabled"
-    return (f'<div class="card-actions">{note}<button class="button" id="check-now" type="button"'
-            f' data-failed="{esc(t["check_failed"])}"{disabled}>{esc(t["check_now"])}</button></div>')
+    return (
+        f'<div class="card-actions">{note}<button class="button" id="check-now" type="button"'
+        f' data-failed="{esc(t["check_failed"])}"{disabled}>{esc(t["check_now"])}</button></div>'
+    )
 
 
 def parse_time(text: str) -> float | None:
@@ -457,8 +616,14 @@ def entries(directory: Path) -> list[os.DirEntry]:
 
 def cases(data: Path) -> list[str]:
     """The case folders, newest first."""
-    return sorted((e.name for e in entries(data / "cases")
-                   if CASE_NAME.match(e.name) and e.is_dir(follow_symlinks=False)), reverse=True)
+    return sorted(
+        (
+            e.name
+            for e in entries(data / "cases")
+            if CASE_NAME.match(e.name) and e.is_dir(follow_symlinks=False)
+        ),
+        reverse=True,
+    )
 
 
 def event_of(events: list[str], case: str) -> str:
@@ -477,8 +642,15 @@ def badpages(data: Path) -> list[dict]:
         if len(parts) < 3:
             continue
         fields = {k: v for k, _, v in (p.partition("=") for p in parts[2:]) if _}
-        rows.append({"time": parts[0], "occasion": parts[1], "pfn": fields.get("pfn", ""),
-                     "bits": fields.get("bits", ""), "file": parts[-1] if parts[-1].startswith("/") else ""})
+        rows.append(
+            {
+                "time": parts[0],
+                "occasion": parts[1],
+                "pfn": fields.get("pfn", ""),
+                "bits": fields.get("bits", ""),
+                "file": parts[-1] if parts[-1].startswith("/") else "",
+            }
+        )
     return rows
 
 
@@ -490,7 +662,9 @@ def checks(data: Path) -> list[dict]:
         if not parts:
             continue
         fields = {k: v for k, _, v in (p.partition("=") for p in parts[1:]) if _}
-        rows.append({"time": parts[0], "cache": fields.get("cache", ""), "fresh": fields.get("fresh", "")})
+        rows.append(
+            {"time": parts[0], "cache": fields.get("cache", ""), "fresh": fields.get("fresh", "")}
+        )
     return rows
 
 
@@ -526,13 +700,18 @@ class Format:
 
     def hours(self, hours: int) -> str:
         t = self.t
-        return f"{hours // 24} {t['days']}" if hours > 48 and hours % 24 == 0 else f"{hours} {t['hours']}"
+        return (
+            f"{hours // 24} {t['days']}"
+            if hours > 48 and hours % 24 == 0
+            else f"{hours} {t['hours']}"
+        )
 
     def when(self, epoch: float | None) -> str:
         if epoch is None:
             return self.t["unknown"]
-        return time.strftime("%d.%m.%Y %H:%M:%S" if self.lang == "de" else "%Y-%m-%d %H:%M:%S",
-                             time.localtime(epoch))
+        return time.strftime(
+            "%d.%m.%Y %H:%M:%S" if self.lang == "de" else "%Y-%m-%d %H:%M:%S", time.localtime(epoch)
+        )
 
     def stamp(self, text: str) -> str:
         """An ISO time from the logs in local time; as it is when it is none."""
@@ -548,7 +727,11 @@ def esc(value) -> str:
 
 
 def kv(rows: list[tuple[str, str]]) -> str:
-    return '<table class="kv">' + "".join(f"<tr><th>{esc(k)}</th><td>{v}</td></tr>" for k, v in rows) + "</table>"
+    return (
+        '<table class="kv">'
+        + "".join(f"<tr><th>{esc(k)}</th><td>{v}</td></tr>" for k, v in rows)
+        + "</table>"
+    )
 
 
 def card(title: str | None, content: str, padded: bool = True, actions: str = "") -> str:
@@ -561,12 +744,11 @@ def line(kind: str, title: str, text: str, sub: str = "", tab: str = "") -> str:
     """A row of the status card: ok, bad or muted; a link to its view."""
     name = {"ok": "ok", "bad": "alert"}.get(kind, "info")
     sub = f'<span class="sub">{sub}</span>' if sub else ""
-    inner = (f'{icon(name)}<div class="text"><b>{esc(title)}</b><span class="sub">{esc(text)}</span>{sub}</div>')
-    cls = f'state {"muted" if kind == "off" else kind}'
+    inner = f'{icon(name)}<div class="text"><b>{esc(title)}</b><span class="sub">{esc(text)}</span>{sub}</div>'
+    cls = f"state {'muted' if kind == 'off' else kind}"
     if tab:
         return f'<a class="{cls}" href="?tab={tab}">{inner}{icon("chevron", "go")}</a>'
     return f'<div class="{cls}">{inner}</div>'
-
 
 
 def short_path(path: str) -> str:
@@ -597,7 +779,7 @@ def lock_line(f: Format, status: dict) -> str:
 def cache_line(f: Format, status: dict) -> str:
     t, check = f.t, status.get("check") or {}
     n = check.get("corrupted")
-    when = f'{esc(t["checked"])} {esc(f.stamp(check.get("when") or ""))}'
+    when = f"{esc(t['checked'])} {esc(f.stamp(check.get('when') or ''))}"
     if n is None:
         if check.get("when"):
             return line("bad", t["cache"], t["cache_failed"], when, "log")
@@ -614,7 +796,9 @@ def crash_line(f: Format, status: dict) -> str:
     programs = c.get("programs_count", len(c.get("programs") or []))
     sub = esc(f"{t['since_boot']}: {c.get('boot', t['unknown'])}")
     if ha or programs:
-        return line("bad", t["crashes"], t["crashes_bad"].format(ha, programs, window), sub, "crashes")
+        return line(
+            "bad", t["crashes"], t["crashes_bad"].format(ha, programs, window), sub, "crashes"
+        )
     return line("ok", t["crashes"], t["crashes_ok"].format(window), sub, "crashes")
 
 
@@ -623,27 +807,34 @@ def lock_card(f: Format, status: dict, data: Path) -> str:
     body = ""
     if lock:
         # The locked range is in the status card already
-        body += kv([
-            (t["boot_slot"], esc(lock.get("slot") or t["unknown"])),
-            (t["overlay_slot"], esc(yes(t, lock.get("slot_overlay")))),
-            (t["overlay_other"], esc(yes(t, lock.get("other_overlay")))),
-            (t["config_line"], esc(yes(t, lock.get("config")))),
-            (t["managed"], esc(yes(t, lock.get("managed")))),
-            (t["lock_checked"], esc(f.stamp(lock.get("checked") or ""))),
-        ])
+        body += kv(
+            [
+                (t["boot_slot"], esc(lock.get("slot") or t["unknown"])),
+                (t["overlay_slot"], esc(yes(t, lock.get("slot_overlay")))),
+                (t["overlay_other"], esc(yes(t, lock.get("other_overlay")))),
+                (t["config_line"], esc(yes(t, lock.get("config")))),
+                (t["managed"], esc(yes(t, lock.get("managed")))),
+                (t["lock_checked"], esc(f.stamp(lock.get("checked") or ""))),
+            ]
+        )
     configured = set(status.get("bad_pages") or [])
     rows = "".join(
         f'<tr><td class="nowrap">{esc(f.stamp(p["time"]))}<span class="sub">{esc(p["occasion"])}</span></td>'
         f'<td class="mono nowrap">{esc(p["pfn"])}<span class="sub">'
-        f'{esc(t["configured"]) if p["pfn"] in configured else ""}</span></td>'
+        f"{esc(t['configured']) if p['pfn'] in configured else ''}</span></td>"
         f'<td class="opt nowrap">{esc(p["bits"])}</td>'
         f'<td class="mono opt" title="{esc(p["file"])}">{esc(short_path(p["file"]))}</td></tr>'
-        for p in reversed(badpages(data)))
+        for p in reversed(badpages(data))
+    )
     rows = rows or f'<tr><td colspan="4" class="muted">{esc(t["no_bad"])}</td></tr>'
-    table = (f'<h3>{esc(t["pages"])}</h3><div class="scroll"><table class="list"><thead><tr>'
-             f'<th>{esc(t["time"])}</th><th>{esc(t["pfn"])}</th><th class="opt">{esc(t["bits"])}</th>'
-             f'<th class="opt">{esc(t["file"])}</th></tr></thead><tbody>{rows}</tbody></table></div>')
-    return card(t["lock"], (f'<div class="content">{body}</div>' if body else "") + table, padded=False)
+    table = (
+        f'<h3>{esc(t["pages"])}</h3><div class="scroll"><table class="list"><thead><tr>'
+        f'<th>{esc(t["time"])}</th><th>{esc(t["pfn"])}</th><th class="opt">{esc(t["bits"])}</th>'
+        f'<th class="opt">{esc(t["file"])}</th></tr></thead><tbody>{rows}</tbody></table></div>'
+    )
+    return card(
+        t["lock"], (f'<div class="content">{body}</div>' if body else "") + table, padded=False
+    )
 
 
 def crashes_card(f: Format, status: dict) -> str:
@@ -651,25 +842,40 @@ def crashes_card(f: Format, status: dict) -> str:
     t, c = f.t, status.get("crashes") or {}
     window = f.hours(int(c.get("window_hours") or 24))
     if not (c.get("home_assistant") or c.get("programs")):
-        return card(f'{t["crashes"]} · {window}', f'<p class="muted">{esc(t["no_crashes"])}</p>'
-                    f'<p class="sub">{esc(t["since_boot"])}: {esc(c.get("boot", t["unknown"]))}</p>')
-    ha = "".join(f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td><td>{esc(e.get("message", ""))}</td></tr>'
-                 for e in c.get("home_assistant") or [])
-    programs = "".join(f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td>'
-                       f'<td>{esc(e.get("process", ""))}</td><td>{esc(e.get("signal", ""))}</td></tr>'
-                       for e in c.get("programs") or [])
+        return card(
+            f"{t['crashes']} · {window}",
+            f'<p class="muted">{esc(t["no_crashes"])}</p>'
+            f'<p class="sub">{esc(t["since_boot"])}: {esc(c.get("boot", t["unknown"]))}</p>',
+        )
+    ha = "".join(
+        f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td><td>{esc(e.get("message", ""))}</td></tr>'
+        for e in c.get("home_assistant") or []
+    )
+    programs = "".join(
+        f'<tr><td class="nowrap">{esc(f.stamp(e.get("time", "")))}</td>'
+        f"<td>{esc(e.get('process', ''))}</td><td>{esc(e.get('signal', ''))}</td></tr>"
+        for e in c.get("programs") or []
+    )
     none = f'<p class="muted">{esc(t["no_crashes"])}</p>'
-    body = (f'<h3>{esc(t["ha_crashes"])}</h3>'
-            + (f'<div class="scroll"><table class="list"><tbody>{ha}</tbody></table></div>' if ha
-               else f'<div class="content">{none}</div>')
-            + f'<h3>{esc(t["program_crashes"])}</h3>'
-            + (f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["time"])}</th>'
-               f'<th>{esc(t["process"])}</th><th>{esc(t["signal"])}</th></tr></thead><tbody>{programs}</tbody></table></div>'
-               if programs else f'<div class="content">{none}</div>'))
+    body = (
+        f"<h3>{esc(t['ha_crashes'])}</h3>"
+        + (
+            f'<div class="scroll"><table class="list"><tbody>{ha}</tbody></table></div>'
+            if ha
+            else f'<div class="content">{none}</div>'
+        )
+        + f"<h3>{esc(t['program_crashes'])}</h3>"
+        + (
+            f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["time"])}</th>'
+            f"<th>{esc(t['process'])}</th><th>{esc(t['signal'])}</th></tr></thead><tbody>{programs}</tbody></table></div>"
+            if programs
+            else f'<div class="content">{none}</div>'
+        )
+    )
     shown, total = len(c.get("programs") or []), c.get("programs_count", 0)
     if total > shown:
         body += f'<div class="note">{esc(t["newest"].format(shown, total))}</div>'
-    return card(f'{t["crashes"]} · {window}', body, padded=False)
+    return card(f"{t['crashes']} · {window}", body, padded=False)
 
 
 def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: int = 0) -> str:
@@ -680,10 +886,12 @@ def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: i
     for name in names[:newest] if newest else names:
         kind = name.rsplit("-", 1)[1]
         href = "?" + urlencode({"case": name})
-        rows.append(f'<tr class="link" data-href="{esc(href)}"><td class="nowrap">{esc(f.when(case_time(name)))}'
-                    f'<span class="sub">{esc(t["kinds"].get(kind, kind))}</span></td>'
-                    f'<td class="opt">{esc(event_of(events, name))}</td>'
-                    f'<td class="go"><a href="{esc(href)}" aria-label="{esc(name)}">{icon("chevron")}</a></td></tr>')
+        rows.append(
+            f'<tr class="link" data-href="{esc(href)}"><td class="nowrap">{esc(f.when(case_time(name)))}'
+            f'<span class="sub">{esc(t["kinds"].get(kind, kind))}</span></td>'
+            f'<td class="opt">{esc(event_of(events, name))}</td>'
+            f'<td class="go"><a href="{esc(href)}" aria-label="{esc(name)}">{icon("chevron")}</a></td></tr>'
+        )
     body = "".join(rows) or f'<tr><td colspan="3" class="muted">{esc(t["no_cases"])}</td></tr>'
     table = f'<div class="scroll"><table class="list"><tbody>{body}</tbody></table></div>'
     if newest:
@@ -696,24 +904,43 @@ def cases_card(f: Format, status: dict, data: Path, events: list[str], newest: i
 
 def log_card(f: Format, data: Path, events: list[str]) -> str:
     t = f.t
-    rows = "".join(f'<tr><td class="nowrap">{esc(f.stamp(e.split(" ", 1)[0]))}</td>'
-                   f'<td>{esc(e.split(" ", 1)[1] if " " in e else "")}</td></tr>'
-                   for e in reversed(events[-EVENTS_SHOWN:]))
+    rows = "".join(
+        f'<tr><td class="nowrap">{esc(f.stamp(e.split(" ", 1)[0]))}</td>'
+        f"<td>{esc(e.split(' ', 1)[1] if ' ' in e else '')}</td></tr>"
+        for e in reversed(events[-EVENTS_SHOWN:])
+    )
     rows = rows or f'<tr><td colspan="2" class="muted">{esc(t["no_events"])}</td></tr>'
-    drops = "".join(f'<tr><td class="nowrap">{esc(f.stamp(c["time"]))}</td><td class="n">{esc(c["cache"])}</td>'
-                    f'<td class="n">{esc(c["fresh"])}</td></tr>' for c in reversed(checks(data)[-CHECKS_SHOWN:]))
-    events_html = card(t["events"], f'<div class="scroll"><table class="list"><tbody>{rows}</tbody></table></div>',
-                       padded=False)
+    drops = "".join(
+        f'<tr><td class="nowrap">{esc(f.stamp(c["time"]))}</td><td class="n">{esc(c["cache"])}</td>'
+        f'<td class="n">{esc(c["fresh"])}</td></tr>'
+        for c in reversed(checks(data)[-CHECKS_SHOWN:])
+    )
+    events_html = card(
+        t["events"],
+        f'<div class="scroll"><table class="list"><tbody>{rows}</tbody></table></div>',
+        padded=False,
+    )
     if not drops:
         return events_html
-    return events_html + card(t["checks"], (
-        f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["time"])}</th>'
-        f'<th class="n">{esc(t["cache_count"])}</th><th class="n">{esc(t["fresh_count"])}</th></tr></thead>'
-        f'<tbody>{drops}</tbody></table></div>'), padded=False)
+    return events_html + card(
+        t["checks"],
+        (
+            f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["time"])}</th>'
+            f'<th class="n">{esc(t["cache_count"])}</th><th class="n">{esc(t["fresh_count"])}</th></tr></thead>'
+            f"<tbody>{drops}</tbody></table></div>"
+        ),
+        padded=False,
+    )
 
 
 # The views of the page, each a tab in the header: (id, label)
-TABS = (("overview", "overview"), ("lock", "lock"), ("crashes", "crashes"), ("cases", "cases"), ("log", "log"))
+TABS = (
+    ("overview", "overview"),
+    ("lock", "lock"),
+    ("crashes", "crashes"),
+    ("cases", "cases"),
+    ("log", "log"),
+)
 NEWEST_CASES = 3
 
 
@@ -737,15 +964,20 @@ def view(f: Format, data: Path, now: float, tab: str) -> str:
         return crashes_card(f, status)
     if tab == "cases":
         return cases_card(f, status, data, events)
-    state = card(t["status"], lock_line(f, status) + cache_line(f, status) + crash_line(f, status),
-                 actions=check_row(f, data, now))
+    state = card(
+        t["status"],
+        lock_line(f, status) + cache_line(f, status) + crash_line(f, status),
+        actions=check_row(f, data, now),
+    )
     return f'<div class="cards"><div>{state}</div><div>{cases_card(f, status, data, events, NEWEST_CASES)}</div></div>'
 
 
 def tabs(t: dict, active: str) -> str:
-    links = "".join(f'<a class="{"tab active" if tab == active else "tab"}" href="?tab={tab}"'
-                    f'{' aria-current="page"' if tab == active else ""}>{icon(tab)}<span>{esc(t[label])}</span></a>'
-                    for tab, label in TABS)
+    links = "".join(
+        f'<a class="{"tab active" if tab == active else "tab"}" href="?tab={tab}"'
+        f"{' aria-current="page"' if tab == active else ''}>{icon(tab)}<span>{esc(t[label])}</span></a>"
+        for tab, label in TABS
+    )
     return f'<nav class="tabs">{links}</nav>'
 
 
@@ -757,14 +989,20 @@ def mismatch_rows(f: Format, folder: Path) -> str:
         for entry in lines[:LIST_MAX]:
             path, _, rest = entry.partition(" ")
             expected, _, actual = rest.partition(" ")
-            rows.append(f'<tr><td class="mono" title="{esc(path)}">{esc(short_path(path))}</td>'
-                        f'<td class="nowrap">{esc(where)}</td>'
-                        f'<td class="mono opt">{esc(expected[:16])}<span class="sub">{esc(actual[:16])}</span></td></tr>')
+            rows.append(
+                f'<tr><td class="mono" title="{esc(path)}">{esc(short_path(path))}</td>'
+                f'<td class="nowrap">{esc(where)}</td>'
+                f'<td class="mono opt">{esc(expected[:16])}<span class="sub">{esc(actual[:16])}</span></td></tr>'
+            )
         if len(lines) > LIST_MAX:
-            rows.append(f'<tr><td colspan="3" class="muted">{esc(t["more_lines"].format(len(lines) - LIST_MAX))}</td></tr>')
+            rows.append(
+                f'<tr><td colspan="3" class="muted">{esc(t["more_lines"].format(len(lines) - LIST_MAX))}</td></tr>'
+            )
     for path in lines_of(folder, "ref-inconsistent.txt")[:LIST_MAX]:
-        rows.append(f'<tr><td class="mono" title="{esc(path)}">{esc(short_path(path))}</td>'
-                    f'<td colspan="2">{esc(t["inconsistent"])}</td></tr>')
+        rows.append(
+            f'<tr><td class="mono" title="{esc(path)}">{esc(short_path(path))}</td>'
+            f'<td colspan="2">{esc(t["inconsistent"])}</td></tr>'
+        )
     return "".join(rows)
 
 
@@ -775,7 +1013,10 @@ def case_page(f: Format, data: Path, name: str) -> str:
         return card(None, f'<p class="muted">{esc(t["case_unknown"])}</p>')
     kind = name.rsplit("-", 1)[1]
     events = lines_of(data, "events.log")
-    facts = [(t["time"], esc(f.when(case_time(name)))), (t["kind"], esc(t["kinds"].get(kind, kind)))]
+    facts = [
+        (t["time"], esc(f.when(case_time(name)))),
+        (t["kind"], esc(t["kinds"].get(kind, kind))),
+    ]
     message = event_of(events, name)
     if message:
         facts.append((t["message"], esc(message)))
@@ -786,34 +1027,47 @@ def case_page(f: Format, data: Path, name: str) -> str:
         except ValueError:
             s = None
         if isinstance(s, dict):
-            facts += [(t["exit"], esc(s.get("ExitCode", t["unknown"]))),
-                      (t["oom"], esc(yes(t, s.get("OOMKilled")))),
-                      (t["started"], esc(f.stamp(str(s.get("StartedAt", ""))[:19] + "+00:00"))),
-                      (t["finished"], esc(f.stamp(str(s.get("FinishedAt", ""))[:19] + "+00:00")))]
+            facts += [
+                (t["exit"], esc(s.get("ExitCode", t["unknown"]))),
+                (t["oom"], esc(yes(t, s.get("OOMKilled")))),
+                (t["started"], esc(f.stamp(str(s.get("StartedAt", ""))[:19] + "+00:00"))),
+                (t["finished"], esc(f.stamp(str(s.get("FinishedAt", ""))[:19] + "+00:00"))),
+            ]
             if s.get("Error"):
                 facts.append((t["error"], esc(s["Error"])))
     body = card(name, kv(facts))
 
     rows = mismatch_rows(f, folder)
     rows = rows or f'<tr><td colspan="3" class="muted">{esc(t["no_mismatch"])}</td></tr>'
-    body += card(t["mismatches"], (
-        f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["file"])}</th><th>{esc(t["where"])}</th>'
-        f'<th class="opt">{esc(t["expected"])} / {esc(t["actual"])}</th></tr></thead>'
-        f'<tbody>{rows}</tbody></table></div>'), padded=False)
+    body += card(
+        t["mismatches"],
+        (
+            f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["file"])}</th><th>{esc(t["where"])}</th>'
+            f'<th class="opt">{esc(t["expected"])} / {esc(t["actual"])}</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table></div>"
+        ),
+        padded=False,
+    )
 
     saved = []
     for sub in SAVED:
         for e in sorted(entries(folder / sub), key=lambda e: e.name):
             if e.is_file(follow_symlinks=False):
                 size = e.stat(follow_symlinks=False).st_size
-                saved.append(f'<tr><td class="mono">{esc(SAVED_LAYER.sub("", e.name))}</td>'
-                             f'<td class="nowrap">{esc(t["in_cache"] if sub == "cache_files" else t["fresh"])}</td>'
-                             f'<td class="n">{esc(f.size(size))}</td></tr>')
+                saved.append(
+                    f'<tr><td class="mono">{esc(SAVED_LAYER.sub("", e.name))}</td>'
+                    f'<td class="nowrap">{esc(t["in_cache"] if sub == "cache_files" else t["fresh"])}</td>'
+                    f'<td class="n">{esc(f.size(size))}</td></tr>'
+                )
     if saved:
-        body += card(t["saved"], (
-            f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["file"])}</th><th>{esc(t["where"])}</th>'
-            f'<th class="n">{esc(t["size"])}</th></tr></thead><tbody>{"".join(saved)}</tbody></table></div>'),
-            padded=False)
+        body += card(
+            t["saved"],
+            (
+                f'<div class="scroll"><table class="list"><thead><tr><th>{esc(t["file"])}</th><th>{esc(t["where"])}</th>'
+                f'<th class="n">{esc(t["size"])}</th></tr></thead><tbody>{"".join(saved)}</tbody></table></div>'
+            ),
+            padded=False,
+        )
 
     logs = []
     for file in EVIDENCE:
@@ -821,11 +1075,17 @@ def case_page(f: Format, data: Path, name: str) -> str:
         if info is None:
             continue
         src = "?" + urlencode({"case": name, "file": file})
-        logs.append(f'<details data-src="{esc(src)}" data-failed="{esc(t["load_failed"])}"><summary>{icon("chevron")}'
-                    f'<span class="mono">{esc(file)}</span><span class="muted">{esc(f.size(info))}</span></summary>'
-                    f'<pre></pre></details>')
-    evidence = "".join(logs) or f'<div class="content"><p class="muted">{esc(t["no_evidence"])}</p></div>'
-    body += card(t["evidence"], f'<div class="note">{esc(t["evidence_info"])}</div>{evidence}', padded=False)
+        logs.append(
+            f'<details data-src="{esc(src)}" data-failed="{esc(t["load_failed"])}"><summary>{icon("chevron")}'
+            f'<span class="mono">{esc(file)}</span><span class="muted">{esc(f.size(info))}</span></summary>'
+            f"<pre></pre></details>"
+        )
+    evidence = (
+        "".join(logs) or f'<div class="content"><p class="muted">{esc(t["no_evidence"])}</p></div>'
+    )
+    body += card(
+        t["evidence"], f'<div class="note">{esc(t["evidence_info"])}</div>{evidence}', padded=False
+    )
     return body
 
 
@@ -860,8 +1120,14 @@ def version_line(version: str | None) -> str:
     return f'<footer class="version">{esc(text)}</footer>'
 
 
-def render(data: Path, lang: str, slug: str | None, query: dict[str, list[str]], now: float | None = None,
-           version: str | None = None) -> str:
+def render(
+    data: Path,
+    lang: str,
+    slug: str | None,
+    query: dict[str, list[str]],
+    now: float | None = None,
+    version: str | None = None,
+) -> str:
     f = Format(lang)
     t = f.t
     case = (query.get("case") or [""])[0]
@@ -869,29 +1135,39 @@ def render(data: Path, lang: str, slug: str | None, query: dict[str, list[str]],
         body = case_page(f, data, case)
         # A subpage: the back arrow to the cases and the case's name as its title,
         # no menu, no tabs
-        start = (f'<a class="icon-button back" href="?tab=cases" title="{esc(t["back"])}"'
-                 f' aria-label="{esc(t["back"])}">{icon("back")}</a>'
-                 f'<h1>{esc(t["case_title"].format(case))}</h1>')
+        start = (
+            f'<a class="icon-button back" href="?tab=cases" title="{esc(t["back"])}"'
+            f' aria-label="{esc(t["back"])}">{icon("back")}</a>'
+            f"<h1>{esc(t['case_title'].format(case))}</h1>"
+        )
     now = time.time() if now is None else now
     if not (case and CASE_NAME.match(case)):
         tab = tab_of(query)
         body = view(f, data, now, tab)
         # As Home Assistant's own pages: the menu button (narrow only), the views
         # (no icon and no visible name beside them; the h1 stays for screen readers)
-        menu = (f'<a class="icon-button menu" href="" data-ha-menu role="button" title="{esc(t["menu"])}"'
-                f' aria-label="{esc(t["menu"])}">{icon("menu")}</a>')
+        menu = (
+            f'<a class="icon-button menu" href="" data-ha-menu role="button" title="{esc(t["menu"])}"'
+            f' aria-label="{esc(t["menu"])}">{icon("menu")}</a>'
+        )
         start = f'{menu}<h1 class="name">{esc(t["title"])}</h1>{tabs(t, tab)}'
     actions = f'<span class="stamp opt">{esc(t["as_of"].format(time.strftime("%H:%M:%S", time.localtime(now))))}</span>'
     actions += f'<a class="icon-button" href="" id="refresh" title="{esc(t["refresh"])}" role="button">{icon("refresh")}</a>'
     # The settings are Home Assistant's own page, outside the ingress frame
-    actions += (f'<a class="icon-button" href="/config/app/{esc(slug)}/config" target="_top" title="{esc(t["settings"])}">'
-                f'{icon("settings")}</a>' if slug else "")
-    return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-            f"<title>{esc(t['title'])}</title><style>{SHARED_STYLE}</style><style>{STYLE}</style>"
-            f"<script>{SCRIPT}</script></head><body>"
-            f'<header>{start}<div class="actions">{actions}</div></header><main>{body}</main>{version_line(version)}'
-            '</body></html>')
+    actions += (
+        f'<a class="icon-button" href="/config/app/{esc(slug)}/config" target="_top" title="{esc(t["settings"])}">'
+        f"{icon('settings')}</a>"
+        if slug
+        else ""
+    )
+    return (
+        f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+        f"<title>{esc(t['title'])}</title><style>{SHARED_STYLE}</style><style>{STYLE}</style>"
+        f"<script>{SCRIPT}</script></head><body>"
+        f'<header>{start}<div class="actions">{actions}</div></header><main>{body}</main>{version_line(version)}'
+        "</body></html>"
+    )
 
 
 # --- The server ------------------------------------------------------------------------------
@@ -917,7 +1193,7 @@ def handler(data: Path, slug: str | None, allowed: set[str], version: str | None
                 return False
             return True
 
-        def do_GET(self) -> None:  # noqa: N802 (the standard library's name)
+        def do_GET(self) -> None:
             if self._refused():
                 return
             if self.path.split("?", 1)[0] == "/icon.png":
@@ -936,9 +1212,13 @@ def handler(data: Path, slug: str | None, allowed: set[str], version: str | None
                 else:
                     self._send(200, "text/plain; charset=utf-8", text.encode())
                 return
-            self._send(200, "text/html; charset=utf-8", render(data, lang, slug, query, version=version).encode())
+            self._send(
+                200,
+                "text/html; charset=utf-8",
+                render(data, lang, slug, query, version=version).encode(),
+            )
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if self._refused():
                 return
             if self.path.split("?", 1)[0] != "/":
@@ -972,8 +1252,12 @@ def handler(data: Path, slug: str | None, allowed: set[str], version: str | None
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S", stream=sys.stdout)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="[%(asctime)s] %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
+        stream=sys.stdout,
+    )
     # The app's slug, e.g. 4a183770_crash_guard; the Supervisor names the container's host after it
     slug = os.environ.get("HOSTNAME", "").replace("-", "_") or None
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

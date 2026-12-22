@@ -27,6 +27,7 @@ this tool wrote out of both slots and config.txt and prints:
   config        a dtoverlay line of this tool is still in config.txt
   active        a locked block is still in effect (until the next boot)
 """
+
 import hashlib
 import json
 import os
@@ -160,8 +161,11 @@ def install(name: str, src: str, blocks: list[int]) -> dict:
     cfg = read_config()
     lines = cfg.splitlines(keepends=True)
     kept = [
-        line for line in lines
-        if not (m := re.match(r"^dtoverlay=(\S+)\s*$", line)) or not OWNED.match(m.group(1)) or m.group(1) == name
+        line
+        for line in lines
+        if not (m := re.match(r"^dtoverlay=(\S+)\s*$", line))
+        or not OWNED.match(m.group(1))
+        or m.group(1) == name
     ]
     if len(kept) != len(lines):
         # Lines of an earlier set of blocks: rewritten atomically, so a crash
@@ -225,9 +229,14 @@ def remove() -> dict:
     if changed:
         os.sync()
     cfg = read_config()
-    active = os.path.isdir(DT_RESERVED) and any(n.startswith("badram@") for n in os.listdir(DT_RESERVED))
-    return {"changed": changed, "active": active,
-            "config": any(OWNED.match(m) for m in re.findall(r"^dtoverlay=(\S+)\s*$", cfg, re.M))}
+    active = os.path.isdir(DT_RESERVED) and any(
+        n.startswith("badram@") for n in os.listdir(DT_RESERVED)
+    )
+    return {
+        "changed": changed,
+        "active": active,
+        "config": any(OWNED.match(m) for m in re.findall(r"^dtoverlay=(\S+)\s*$", cfg, re.M)),
+    }
 
 
 def main() -> None:

@@ -19,14 +19,14 @@ watchdog already replaced is any other ID. Helper containers answer with the
 last line their command would print.
 """
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import socketserver
 import sys
 import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 DIR = Path(sys.argv[1])
 SOCKET = "/run/docker.sock"
@@ -49,8 +49,17 @@ def helper_output(entrypoint, cmd):
     if entrypoint == "/usr/local/bin/cg-pfn.py":
         return "pages=0"
     if entrypoint == "/usr/local/bin/cg-lock.py":
-        return json.dumps({"active": True, "ready": True, "slot": "slot-A", "slot_overlay": True,
-                           "other_overlay": True, "config": True, "changed": False})
+        return json.dumps(
+            {
+                "active": True,
+                "ready": True,
+                "slot": "slot-A",
+                "slot_overlay": True,
+                "other_overlay": True,
+                "config": True,
+                "changed": False,
+            }
+        )
     script = " ".join(cmd)
     if "drop_caches" in script:
         return "dropped"
@@ -67,7 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status=200, body=None, text=None):
-        data = text.encode() if text is not None else json.dumps(body if body is not None else {}).encode()
+        data = (
+            text.encode()
+            if text is not None
+            else json.dumps(body if body is not None else {}).encode()
+        )
         self.send_response(status)
         self.send_header("Content-Type", "text/plain" if text is not None else "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -97,17 +110,34 @@ class Docker(Handler):
 
     def route(self, method, path, query, body):
         if path == "/containers/json":
-            return self.reply(body=[{"Names": ["/app_c3edd230_crash_guard"], "Image": "crash-guard:test"}])
+            return self.reply(
+                body=[{"Names": ["/app_c3edd230_crash_guard"], "Image": "crash-guard:test"}]
+            )
         if path == "/containers/selfcid/json":
-            return self.reply(body={"Image": "sha256:feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface",
-                                    "Mounts": [{"Destination": "/data",
-                                                "Source": "/mnt/data/supervisor/apps/data/c3edd230_crash_guard"}]})
+            return self.reply(
+                body={
+                    "Image": "sha256:feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface",
+                    "Mounts": [
+                        {
+                            "Destination": "/data",
+                            "Source": "/mnt/data/supervisor/apps/data/c3edd230_crash_guard",
+                        }
+                    ],
+                }
+            )
         if path in ("/containers/homeassistant/json", f"/containers/{HA_ID}/json"):
-            return self.reply(body={
-                "Image": "sha256:0123456789abcdef0123456789abcdef",
-                "State": {"Running": not (DIR / "ha_stopped").exists(), "ExitCode": 0},
-                "GraphDriver": {"Data": {"LowerDir": "/mnt/data/docker/overlay2/a/diff",
-                                         "UpperDir": "/mnt/data/docker/overlay2/b/diff"}}})
+            return self.reply(
+                body={
+                    "Image": "sha256:0123456789abcdef0123456789abcdef",
+                    "State": {"Running": not (DIR / "ha_stopped").exists(), "ExitCode": 0},
+                    "GraphDriver": {
+                        "Data": {
+                            "LowerDir": "/mnt/data/docker/overlay2/a/diff",
+                            "UpperDir": "/mnt/data/docker/overlay2/b/diff",
+                        }
+                    },
+                }
+            )
         if path in ("/containers/homeassistant/logs", f"/containers/{HA_ID}/logs"):
             return self.reply(text="2026-10-07T12:00:00Z Segmentation fault\n")
         if path == "/events":
@@ -129,7 +159,9 @@ class Docker(Handler):
             if parts[2:] == ["wait"]:
                 return self.reply(body={"StatusCode": 0})
             if parts[2:] == ["logs"]:
-                return self.reply(text=helper_output(spec["Entrypoint"][0], spec.get("Cmd") or []) + "\n")
+                return self.reply(
+                    text=helper_output(spec["Entrypoint"][0], spec.get("Cmd") or []) + "\n"
+                )
             return self.reply(200, {})
         if method == "DELETE":
             return self.reply(404, {"message": "no such container"})
@@ -141,8 +173,15 @@ class Supervisor(Handler):
 
     def route(self, method, path, query, body):
         if path == "/addons/self/info":
-            return self.reply(body={"data": {"protected": (DIR / "protected").exists(),
-                                             "slug": "c3edd230_crash_guard", "version": "1.3.2"}})
+            return self.reply(
+                body={
+                    "data": {
+                        "protected": (DIR / "protected").exists(),
+                        "slug": "c3edd230_crash_guard",
+                        "version": "1.3.2",
+                    }
+                }
+            )
         if path == "/addons/self/options/config" and (DIR / "options.json").exists():
             return self.reply(body={"data": json.loads((DIR / "options.json").read_text())})
         if path == "/jobs/info":

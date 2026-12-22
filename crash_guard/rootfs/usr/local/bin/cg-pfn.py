@@ -33,7 +33,8 @@ REREADS = 5
 LAYERS = "/mnt/data/docker/overlay2/"
 
 _spec = importlib.util.spec_from_file_location(
-    "cg_copy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cg-copy.py"))
+    "cg_copy", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cg-copy.py")
+)
 _copy = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_copy)
 open_nofollow = _copy.open_nofollow
@@ -105,9 +106,11 @@ def locate(path: str, fd: int, pagemap, out, stamp: str, reason: str) -> int:
                 variants.add(hashlib.sha256(m[lo:hi]).digest())
                 time.sleep(0.2)
             where = f"pfn=0x{pfn:x} phys=0x{pfn * PAGE:x}" if pfn else "pfn=unknown phys=unknown"
-            out.write(f"{stamp} {reason} {where} "
-                      f"bits={bitflips(cached, good[lo:hi])} variants={len(variants)}/{REREADS} "
-                      f"page={page} {path}\n")
+            out.write(
+                f"{stamp} {reason} {where} "
+                f"bits={bitflips(cached, good[lo:hi])} variants={len(variants)}/{REREADS} "
+                f"page={page} {path}\n"
+            )
             found += 1
     finally:
         del anchor
@@ -125,8 +128,11 @@ def main() -> None:
     if not stat.S_ISREG(os.fstat(mfd).st_mode):
         raise SystemExit("mismatch file is not a regular file")
     lfd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
-    with open("/proc/self/pagemap", "rb") as pagemap, os.fdopen(lfd, "a") as out, \
-            os.fdopen(mfd) as lines:
+    with (
+        open("/proc/self/pagemap", "rb") as pagemap,
+        os.fdopen(lfd, "a") as out,
+        os.fdopen(mfd) as lines,
+    ):
         for line in lines:
             fields = line.split()
             if not fields:
