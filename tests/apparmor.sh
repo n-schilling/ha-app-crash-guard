@@ -55,12 +55,18 @@ denials() {
     sed '/^$/d' <<< "${lines}"
 }
 
-cleanup() {
+# Removes the containers of a run, with their logs
+stop() {
     for c in ${CONTAINERS[@]+"${CONTAINERS[@]}"}; do
         echo "--- log of ${c}"
         docker logs "${c}" 2>&1 | tail -n 30
         docker rm -f "${c}" > /dev/null 2>&1 || true
     done
+    CONTAINERS=()
+}
+
+cleanup() {
+    stop
     docker network rm "${net}" > /dev/null 2>&1 || true
     for v in ${VOLUMES[@]+"${VOLUMES[@]}"}; do
         docker volume rm "${v}" > /dev/null 2>&1 || true
@@ -184,7 +190,8 @@ else
 fi
 out=$(ingress / POST)
 [[ "$(head -n 1 <<< "${out}")" == 202 ]] && ok "the page takes a check request" || fail "check request: $(head -c 200 <<< "${out}")"
-if wait_for "grep -q 'Check requested on the page' '${DIR}/data/crash_guard/events.log' 2> /dev/null" 30; then
+# The guard's data is for root and the group cgweb only: read inside
+if wait_for "docker exec '${APP}' grep -q 'Check requested on the page' /data/crash_guard/events.log 2> /dev/null" 30; then
     ok "the guard takes the check request"
 else
     fail "the guard does not take the check request"
@@ -195,6 +202,7 @@ if (( APPARMOR )); then
     if [[ -z "${found}" ]]; then ok "no DENIED line for the profile"
     else fail "the kernel refused the profile:"; echo "${found}"; fi
 
+    stop
     echo "--- a profile without the Docker socket rule is caught"
     sed -e 's/^profile crash_guard /profile crash_guard_mutant /' -e '/^  \/run\/docker.sock rw,$/d' \
         "${here}/../crash_guard/apparmor.txt" > "${mutant_file}"
