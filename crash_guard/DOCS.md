@@ -152,49 +152,94 @@ The Crashes sensor follows a new coredump within a minute; when the window passe
 
 ## Example automations
 
-Crash Guard sends no notifications itself. To hear about a problem, notify from an automation on its sensors; replace `notify.notify` with the service that should reach you, and `crash_guard` with your `entity_prefix`.
+Crash Guard sends no notifications itself. To hear about a problem, notify from an automation on its sensors; replace `crash_guard` with your `entity_prefix`. For a message to a phone use the `notify` action of the Companion app with a `tag`, and send `clear_notification` with the same `tag` to clear it.
 
-Notify when something is wrong, with what to do next:
+Notify when something is wrong, with what to do next, and clear the message once it is over:
 
 ```yaml
 alias: Crash Guard problem
 mode: queued
 triggers:
   - trigger: state
-    entity_id: binary_sensor.crash_guard_crashes
-    to: "on"
-    id: crashes
-  - trigger: state
-    entity_id: binary_sensor.crash_guard_corrupted_cache
-    to: "on"
-    id: corrupted_cache
-  - trigger: state
-    entity_id: binary_sensor.crash_guard_memory_lock_problem
-    to: "on"
-    id: memory_lock
+    entity_id:
+      - binary_sensor.crash_guard_crashes
+      - binary_sensor.crash_guard_corrupted_cache
+      - binary_sensor.crash_guard_memory_lock_problem
+    to:
+      - "on"
+      - "off"
+  - trigger: homeassistant
+    event: start
 actions:
-  - action: notify.notify
-    data:
-      title: Crash Guard
-      message: >-
-        {{ {'crashes': 'Home Assistant or a program on the host crashed.',
-            'corrupted_cache': 'The cache check found corrupted files: defective RAM.',
-            'memory_lock': 'The RAM lock is not in effect yet; a host reboot may be needed.'}[trigger.id] }}
-        Details on the Crash Guard page.
+  - repeat:
+      for_each:
+        - sensor: crashes
+          text: Home Assistant or a program on the host crashed.
+        - sensor: corrupted_cache
+          text: "The cache check found corrupted files: defective RAM."
+        - sensor: memory_lock_problem
+          text: The RAM lock is not in effect yet; a host reboot may be needed.
+      sequence:
+        - variables:
+            entity: "binary_sensor.crash_guard_{{ repeat.item.sensor }}"
+        - choose:
+            # Only the sensor that changed; at the start of Home Assistant all of them
+            - conditions: "{{ trigger.entity_id | default(entity) != entity }}"
+              sequence: []
+            - conditions: "{{ is_state(entity, 'on') }}"
+              sequence:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: "crash_guard_{{ repeat.item.sensor }}"
+                    title: Crash Guard
+                    message: "{{ repeat.item.text }} Details on the Crash Guard page."
+            - conditions: "{{ is_state(entity, 'off') }}"
+              sequence:
+                - action: persistent_notification.dismiss
+                  data:
+                    notification_id: "crash_guard_{{ repeat.item.sensor }}"
 ```
 
-Notify when a cache check could not run:
+Notify when a cache check could not run, until the next one has a result:
 
 ```yaml
+alias: Crash Guard check failed
 triggers:
   - trigger: state
     entity_id: binary_sensor.crash_guard_corrupted_cache
-    from: ["on", "off"]
+    from:
+      - "on"
+      - "off"
     to: unknown
+    id: failed
+  - trigger: state
+    entity_id: binary_sensor.crash_guard_corrupted_cache
+    to:
+      - "on"
+      - "off"
+  - trigger: homeassistant
+    event: start
 actions:
-  - action: notify.notify
-    data:
-      message: "Crash Guard: the last cache check failed. See its event log."
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: failed
+        sequence:
+          - action: persistent_notification.create
+            data:
+              notification_id: crash_guard_check_failed
+              title: Crash Guard
+              message: The last cache check failed. See its event log.
+      - conditions:
+          - condition: state
+            entity_id: binary_sensor.crash_guard_corrupted_cache
+            state:
+              - "on"
+              - "off"
+        sequence:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: crash_guard_check_failed
 ```
 
 ## Troubleshooting
