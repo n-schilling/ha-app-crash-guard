@@ -7,6 +7,7 @@ All notable changes to this app are documented here. The format follows [Keep a 
 ### Changed
 
 - The example automations in the documentation clear their notifications once its reason is over, stay while the entity is unavailable, and are made up for at the start of Home Assistant; each sensor has a notification of its own
+- Home Assistant's Debian base image trixie-2026.12.0 (was trixie-2026.11.1)
 
 ## [2.6.1] - 2026-12-21
 
